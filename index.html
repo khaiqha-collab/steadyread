@@ -71,6 +71,17 @@
       text-underline-offset: 4px;
     }
 
+    .word-chip.is-spoken-word {
+      text-decoration: underline;
+      text-decoration-thickness: 2.5px;
+      text-underline-offset: 5px;
+      text-decoration-color: var(--primary);
+      background-color: rgba(77, 128, 118, 0.22);
+      border-radius: 5px;
+      padding: 0 2px;
+      margin: 0 -2px;
+    }
+
     /* Custom subtle range styling */
     input[type="range"] {
       accent-color: var(--primary);
@@ -899,8 +910,27 @@
       return voices[0];
     }
 
+    let highlightRafId = null;
+    let audioTimings = {};
+
+    fetch('./audio-timings.json', { cache: 'no-cache' })
+      .then(r => (r.ok ? r.json() : {}))
+      .then(data => { audioTimings = data || {}; })
+      .catch(() => {});
+
+    function clearSpokenHighlights() {
+      document.querySelectorAll('.word-chip.is-spoken-word').forEach(el => {
+        el.classList.remove('is-spoken-word');
+      });
+    }
+
     function stopSpeech() {
       speechQueueToken += 1;
+      if (highlightRafId !== null) {
+        cancelAnimationFrame(highlightRafId);
+        highlightRafId = null;
+      }
+      clearSpokenHighlights();
       if (activeAudioEl) {
         try {
           activeAudioEl.pause();
@@ -929,7 +959,90 @@
       return `./audio/${storyId}/${nodeId}.mp3`;
     }
 
-    async function playAudioUrl(url, onComplete, onError) {
+    function applyAudioHighlight(sentences, currentTime, totalDuration, timingEntry, session) {
+      const sentenceEls = document.querySelectorAll('[data-sentence-idx]');
+      if (!sentenceEls.length || !sentences.length) return;
+
+      const dur = (timingEntry && timingEntry.duration) ? timingEntry.duration : (totalDuration || 1);
+      let starts = (timingEntry && Array.isArray(timingEntry.starts) && timingEntry.starts.length === sentences.length)
+        ? timingEntry.starts
+        : null;
+
+      if (!starts) {
+        const weights = sentences.map(s => Math.max(4, s.trim().length));
+        const sumW = weights.reduce((a, b) => a + b, 0);
+        starts = [0];
+        let cum = 0;
+        for (let i = 0; i < sentences.length - 1; i++) {
+          cum += weights[i];
+          starts.push(dur * (cum / sumW));
+        }
+      }
+
+      // Scale timestamps if actual audio element duration differs slightly
+      const scale = (totalDuration && dur > 0) ? (totalDuration / dur) : 1;
+      const t = currentTime;
+
+      let activeIdx = 0;
+      for (let i = 0; i < starts.length; i++) {
+        if (t >= starts[i] * scale) activeIdx = i;
+      }
+
+      const segStart = starts[activeIdx] * scale;
+      const segEnd = (activeIdx + 1 < starts.length) ? starts[activeIdx + 1] * scale : (totalDuration || dur);
+      const segDur = Math.max(0.25, segEnd - segStart);
+      const segFrac = Math.max(0, Math.min(0.999, (t - segStart) / segDur));
+
+      const tintNow = TINT_THEMES[state.prefs.tint] || TINT_THEMES.cream;
+      if (session) session.focusedIdx = activeIdx;
+
+      sentenceEls.forEach(el => {
+        const i = Number(el.dataset.sentenceIdx);
+        if (i === activeIdx) {
+          el.classList.add('is-focused');
+          if (state.prefs.rulerOn) el.style.background = tintNow.focusBg;
+        } else {
+          el.classList.remove('is-focused');
+          el.style.background = '';
+        }
+      });
+
+      // Smoothly move word highlight inside the active sentence by character length weight
+      clearSpokenHighlights();
+      const activeSentenceEl = document.querySelector(`[data-sentence-idx="${activeIdx}"]`);
+      if (!activeSentenceEl) return;
+      const wordEls = activeSentenceEl.querySelectorAll('.word-chip');
+      if (!wordEls.length) return;
+
+      const wordWeights = Array.from(wordEls).map(w => Math.max(2, (w.textContent || '').trim().length));
+      const totalWordWeight = wordWeights.reduce((a, b) => a + b, 0);
+      const targetWeight = segFrac * totalWordWeight;
+      let acc = 0;
+      let activeWordEl = wordEls[wordEls.length - 1];
+      for (let i = 0; i < wordEls.length; i++) {
+        acc += wordWeights[i];
+        if (targetWeight <= acc) {
+          activeWordEl = wordEls[i];
+          break;
+        }
+      }
+      activeWordEl.classList.add('is-spoken-word');
+    }
+
+    function startProgressLoop(audio, myToken, onProgress) {
+      if (!onProgress) return;
+      const tick = () => {
+        if (myToken !== speechQueueToken || activeAudioEl !== audio || audio.paused || audio.ended) {
+          highlightRafId = null;
+          return;
+        }
+        onProgress(audio.currentTime, isFinite(audio.duration) ? audio.duration : 0);
+        highlightRafId = requestAnimationFrame(tick);
+      };
+      highlightRafId = requestAnimationFrame(tick);
+    }
+
+    async function playAudioUrl(url, onComplete, onError, onProgress) {
       stopSpeech();
       const myToken = speechQueueToken;
       const audio = new Audio(url);
@@ -944,6 +1057,7 @@
       };
       try {
         await audio.play();
+        startProgressLoop(audio, myToken, onProgress);
         return true;
       } catch {
         if (myToken === speechQueueToken) stopSpeech();
@@ -952,7 +1066,7 @@
       }
     }
 
-    async function playStoredClip(key, onComplete, onError) {
+    async function playStoredClip(key, onComplete, onError, onProgress) {
       stopSpeech();
       const myToken = speechQueueToken;
       const record = await getAudioClip(key);
@@ -972,6 +1086,7 @@
       };
       try {
         await audio.play();
+        startProgressLoop(audio, myToken, onProgress);
         return true;
       } catch {
         if (myToken === speechQueueToken) stopSpeech();
@@ -1438,11 +1553,26 @@
         btn.dataset.speaking = '1';
         if (labelEl) labelEl.textContent = 'Stop audio';
 
+        const onAudioProgress = (currentTime, totalDuration, useTimings) => {
+          applyAudioHighlight(
+            node.sentences,
+            currentTime,
+            totalDuration,
+            useTimings ? audioTimings[clipKey] : null,
+            session
+          );
+        };
+
         // 1. Custom recording / uploaded clip in IndexedDB
         if (state.prefs.voiceSource !== 'device' && clipMeta) {
           const shouldPlayClip = (state.prefs.voiceSource === 'parent-first') || clipMeta.kind === 'studio';
           if (shouldPlayClip) {
-            const played = await playStoredClip(clipKey, resetBtn, () => {});
+            const played = await playStoredClip(
+              clipKey,
+              resetBtn,
+              () => {},
+              (t, d) => onAudioProgress(t, d, false)
+            );
             if (played) return;
           }
         }
@@ -1450,9 +1580,14 @@
         // 2. Built-in custom Gemini TTS MP3 for this story card
         if (state.prefs.voiceSource !== 'device') {
           const mp3Url = getStudioAudioUrl(story.id, session.nodeId);
-          const ok = await playAudioUrl(mp3Url, resetBtn, () => {
-            showToast(`Studio MP3 not found — using device voice.`);
-          });
+          const ok = await playAudioUrl(
+            mp3Url,
+            resetBtn,
+            () => {
+              showToast(`Studio MP3 not found — using device voice.`);
+            },
+            (t, d) => onAudioProgress(t, d, true)
+          );
           if (ok) return;
         }
 

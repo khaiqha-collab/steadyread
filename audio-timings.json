@@ -1,0 +1,235 @@
+{
+  "attic-signal:a1": {
+    "duration": 17.04,
+    "starts": [
+      0.0,
+      9.572,
+      10.547
+    ]
+  },
+  "attic-signal:a2": {
+    "duration": 18.192,
+    "starts": [
+      0.0,
+      7.912,
+      13.018
+    ]
+  },
+  "attic-signal:a3": {
+    "duration": 18.84,
+    "starts": [
+      0.0,
+      5.841,
+      12.113
+    ]
+  },
+  "attic-signal:a4_window": {
+    "duration": 16.92,
+    "starts": [
+      0.0,
+      4.499,
+      8.848
+    ]
+  },
+  "attic-signal:a4_fence": {
+    "duration": 20.64,
+    "starts": [
+      0.0,
+      5.419,
+      15.705
+    ]
+  },
+  "attic-signal:a5_end": {
+    "duration": 22.272,
+    "starts": [
+      0.0,
+      6.046,
+      15.433
+    ]
+  },
+  "snack-bot:s1": {
+    "duration": 10.08,
+    "starts": [
+      0.0,
+      4.605
+    ]
+  },
+  "snack-bot:s2": {
+    "duration": 12.264,
+    "starts": [
+      0.0,
+      5.429
+    ]
+  },
+  "snack-bot:s3": {
+    "duration": 15.96,
+    "starts": [
+      0.0,
+      2.09,
+      10.335
+    ]
+  },
+  "snack-bot:s4_polite": {
+    "duration": 15.552,
+    "starts": [
+      0.0,
+      4.988,
+      9.01
+    ]
+  },
+  "snack-bot:s4_stare": {
+    "duration": 15.0,
+    "starts": [
+      0.0,
+      4.755,
+      9.622
+    ]
+  },
+  "snack-bot:s5_end": {
+    "duration": 17.952,
+    "starts": [
+      0.0,
+      5.037,
+      11.738
+    ]
+  },
+  "midnight-octopi:o1": {
+    "duration": 14.16,
+    "starts": [
+      0.0,
+      8.503
+    ]
+  },
+  "midnight-octopi:o2": {
+    "duration": 13.8,
+    "starts": [
+      0.0,
+      6.399
+    ]
+  },
+  "midnight-octopi:o3": {
+    "duration": 14.472,
+    "starts": [
+      0.0,
+      6.352
+    ]
+  },
+  "midnight-octopi:o4_buffet": {
+    "duration": 13.68,
+    "starts": [
+      0.0,
+      8.455
+    ]
+  },
+  "midnight-octopi:o4_cam": {
+    "duration": 15.84,
+    "starts": [
+      0.0,
+      9.778
+    ]
+  },
+  "midnight-octopi:o5_end": {
+    "duration": 17.712,
+    "starts": [
+      0.0,
+      7.077,
+      13.968
+    ]
+  },
+  "buzzer-beater:b1": {
+    "duration": 19.08,
+    "starts": [
+      0.0,
+      5.627,
+      11.399
+    ]
+  },
+  "buzzer-beater:b2": {
+    "duration": 14.88,
+    "starts": [
+      0.0,
+      6.368,
+      11.419
+    ]
+  },
+  "buzzer-beater:b3": {
+    "duration": 12.84,
+    "starts": [
+      0.0,
+      4.171,
+      8.624
+    ]
+  },
+  "buzzer-beater:b4_pass": {
+    "duration": 17.544,
+    "starts": [
+      0.0,
+      5.17,
+      11.972
+    ]
+  },
+  "buzzer-beater:b4_shot": {
+    "duration": 20.04,
+    "starts": [
+      0.0,
+      6.36,
+      12.477
+    ]
+  },
+  "buzzer-beater:b5_end": {
+    "duration": 15.36,
+    "starts": [
+      0.0,
+      3.521,
+      9.508
+    ]
+  },
+  "lucky-sock:l1": {
+    "duration": 15.384,
+    "starts": [
+      0.0,
+      3.712,
+      9.619
+    ]
+  },
+  "lucky-sock:l2": {
+    "duration": 17.04,
+    "starts": [
+      0.0,
+      5.96,
+      13.585
+    ]
+  },
+  "lucky-sock:l3": {
+    "duration": 15.144,
+    "starts": [
+      0.0,
+      5.6,
+      9.484
+    ]
+  },
+  "lucky-sock:l4_cart": {
+    "duration": 15.624,
+    "starts": [
+      0.0,
+      3.764,
+      8.827
+    ]
+  },
+  "lucky-sock:l4_shake": {
+    "duration": 15.6,
+    "starts": [
+      0.0,
+      5.598,
+      11.716
+    ]
+  },
+  "lucky-sock:l5_end": {
+    "duration": 17.832,
+    "starts": [
+      0.0,
+      7.078,
+      13.392
+    ]
+  }
+}

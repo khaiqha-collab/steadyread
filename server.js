@@ -23,6 +23,7 @@ const MIME_TYPES = {
 const PUBLIC_FILES = new Set([
   '/index.html',
   '/firebase-sync.js',
+  '/audio-timings.json',
   '/manifest.webmanifest',
   '/firebase-applet-config.json'
 ]);
