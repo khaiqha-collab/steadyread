@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SteadyRead — Calm Story Reader</title>
   <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet" />
   <meta name="theme-color" content="#4D8076" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="SteadyRead" />
@@ -19,6 +23,9 @@
       --muted-foreground: #666057;
       --primary: #4D8076;
       --primary-foreground: #FFFFFF;
+      --spoken-word-bg: rgba(77, 128, 118, 0.22);
+      --spoken-word-line: #4D8076;
+      --ruler-dim-opacity: 0.35;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -29,10 +36,20 @@
         --muted-foreground: #A6A197;
         --primary: #6DA398;
         --primary-foreground: #141918;
+        --spoken-word-bg: rgba(109, 163, 152, 0.30);
+        --spoken-word-line: #7EB8AC;
       }
     }
     body {
       font-family: "Atkinson Hyperlegible", ui-rounded, system-ui, -apple-system, sans-serif;
+    }
+    button:focus-visible,
+    a:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
     }
     /* Smooth, calm transitions only — no bouncy or distracting animations */
     .calm-transition {
@@ -50,11 +67,26 @@
       padding: 2px 4px;
       margin: -2px -4px;
       cursor: pointer;
-      transition: background-color 160ms ease, opacity 160ms ease;
+      transition: background-color 160ms ease, opacity 160ms ease, border-color 160ms ease;
     }
 
-    .ruler-active .sentence-span:not(.is-focused) {
-      opacity: 0.32;
+    .ruler-active.guide-dim .sentence-span:not(.is-focused) {
+      opacity: var(--ruler-dim-opacity, 0.35);
+    }
+
+    .ruler-active.guide-band .sentence-span {
+      display: block;
+      padding: 6px 10px;
+      margin: 4px -10px;
+      border-left: 3px solid transparent;
+    }
+
+    .ruler-active.guide-band .sentence-span:not(.is-focused) {
+      opacity: var(--ruler-dim-opacity, 0.35);
+    }
+
+    .ruler-active.guide-band .sentence-span.is-focused {
+      border-left-color: var(--primary);
     }
 
     .ruler-active .sentence-span.is-focused {
@@ -71,12 +103,13 @@
       text-underline-offset: 4px;
     }
 
-    .word-chip.is-spoken-word {
+    .word-chip.is-spoken-word,
+    .word-chip.is-tapped-word {
       text-decoration: underline;
       text-decoration-thickness: 2.5px;
       text-underline-offset: 5px;
-      text-decoration-color: var(--primary);
-      background-color: rgba(77, 128, 118, 0.22);
+      text-decoration-color: var(--spoken-word-line);
+      background-color: var(--spoken-word-bg);
       border-radius: 5px;
       padding: 0 2px;
       margin: 0 -2px;
@@ -98,7 +131,7 @@
   <div id="app" class="max-w-4xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-5">
     <!-- Top Navigation Bar -->
     <header class="flex flex-wrap items-center justify-between gap-2 sm:gap-3 pb-3 border-b border-[var(--border)]">
-      <button id="brandBtn" class="flex items-center gap-2.5 text-left tap-target focus:outline-none">
+      <button id="brandBtn" class="flex items-center gap-2.5 text-left tap-target rounded-xl pr-2">
         <span class="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-base font-bold shrink-0">S</span>
         <span class="min-w-0">
           <span class="block text-base font-semibold tracking-tight leading-tight text-[var(--foreground)]">SteadyRead</span>
@@ -113,7 +146,7 @@
         <button id="navParent" class="tap-target px-3 py-1.5 rounded-lg text-sm font-medium calm-transition border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]">
           Settings &amp; Log
         </button>
-        <button id="authBtn" class="tap-target px-3 py-1.5 rounded-lg text-xs font-medium calm-transition border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]">
+        <button id="authBtn" class="tap-target px-3 py-1.5 rounded-lg text-sm font-medium calm-transition border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]">
           Sign in
         </button>
       </nav>
@@ -591,8 +624,23 @@
         firstStory: false,
         smartBreak: false,
         choiceMaker: false
+      },
+      localPrefs: {
+        guideMode: 'dim', // 'dim' | 'highlight' | 'band'
+        dimOpacity: 0.35, // 0.20 .. 0.65
+        highlightMode: 'sentence-word' // 'sentence' | 'sentence-word'
       }
     };
+
+    const STORY_CHAT_PROMPTS = {
+      'attic-signal': 'Would you have blinked back from the window or peeked over the fence first?',
+      'snack-bot': 'What silly rule would you sneak into Snack-Bot 3000’s code?',
+      'midnight-octopi': 'If you had to outsmart an octopus, what kind of puzzle jar would you build?',
+      'buzzer-beater': 'With four seconds left, do you trust the pass or take the shot yourself?',
+      'lucky-sock': 'Do you have a lucky habit before something big—or would you invent a team handshake?'
+    };
+
+    let readerQuickTweakOpen = false;
 
     const VOICE_SOURCES = {
       'parent-first': {
@@ -826,6 +874,7 @@
           ...parsed,
           prefs: { ...defaultState.prefs, ...(parsed.prefs || {}) },
           badges: { ...defaultState.badges, ...(parsed.badges || {}) },
+          localPrefs: { ...defaultState.localPrefs, ...(parsed.localPrefs || {}) },
           view: 'library',
           activeSession: null,
           pendingCheckin: null
@@ -833,6 +882,25 @@
       } catch {
         return structuredClone(defaultState);
       }
+    }
+
+    function applyLocalCssVars() {
+      const dim = Number(state.localPrefs?.dimOpacity);
+      document.documentElement.style.setProperty('--ruler-dim-opacity', String(Number.isFinite(dim) ? dim : 0.35));
+    }
+
+    function getStoryPathLength(story) {
+      if (!story || !story.nodes) return 5;
+      const seen = new Set();
+      let count = 0;
+      let nid = story.startNode;
+      while (nid && story.nodes[nid] && !seen.has(nid)) {
+        seen.add(nid);
+        count += 1;
+        const n = story.nodes[nid];
+        nid = n.next || (n.choices && n.choices[0]?.target) || null;
+      }
+      return Math.max(1, count);
     }
 
     let cloudUser = null;
@@ -844,6 +912,7 @@
       try {
         const toSave = {
           prefs: state.prefs,
+          localPrefs: state.localPrefs,
           bookmark: state.bookmark,
           logs: state.logs,
           therapistNotes: state.therapistNotes,
@@ -877,11 +946,11 @@
       if (cloudUser) {
         const first = (cloudUser.displayName || cloudUser.email || 'Account').split(/[\s@]/)[0];
         btn.textContent = `${first} · Sign out`;
-        btn.className = 'tap-target px-3 py-1.5 rounded-lg text-xs font-medium calm-transition border border-[var(--primary)] bg-[var(--background)] text-[var(--primary)]';
+        btn.className = 'tap-target px-3 py-1.5 rounded-lg text-sm font-medium calm-transition border border-[var(--primary)] bg-[var(--background)] text-[var(--primary)]';
         if (notice) notice.classList.add('hidden');
       } else {
         btn.textContent = 'Sign in';
-        btn.className = 'tap-target px-3 py-1.5 rounded-lg text-xs font-medium calm-transition border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]';
+        btn.className = 'tap-target px-3 py-1.5 rounded-lg text-sm font-medium calm-transition border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]';
       }
     }
 
@@ -938,8 +1007,8 @@
       .catch(() => {});
 
     function clearSpokenHighlights() {
-      document.querySelectorAll('.word-chip.is-spoken-word').forEach(el => {
-        el.classList.remove('is-spoken-word');
+      document.querySelectorAll('.word-chip.is-spoken-word, .word-chip.is-tapped-word').forEach(el => {
+        el.classList.remove('is-spoken-word', 'is-tapped-word');
       });
     }
 
@@ -1028,6 +1097,7 @@
 
       // Smoothly move word highlight inside the active sentence by character length weight
       clearSpokenHighlights();
+      if (state.localPrefs?.highlightMode === 'sentence') return;
       const activeSentenceEl = document.querySelector(`[data-sentence-idx="${activeIdx}"]`);
       if (!activeSentenceEl) return;
       const wordEls = activeSentenceEl.querySelectorAll('.word-chip');
@@ -1114,18 +1184,27 @@
       }
     }
 
-    function speakText(text) {
+    function speakText(text, targetEl) {
       if (!('speechSynthesis' in window)) {
         showToast('Audio read-aloud isn’t available in this browser view.');
         return;
       }
       stopSpeech();
+      const myToken = speechQueueToken;
       const style = VOICE_STYLES[state.prefs.voiceStyle] || VOICE_STYLES.warm;
       const utter = new SpeechSynthesisUtterance(text);
       const voice = pickBestVoice();
       if (voice) utter.voice = voice;
       utter.rate = style.rate;
       utter.pitch = style.pitch;
+      if (targetEl) {
+        targetEl.classList.add('is-tapped-word');
+        const clearTap = () => {
+          if (myToken === speechQueueToken) targetEl.classList.remove('is-tapped-word');
+        };
+        utter.onend = clearTap;
+        utter.onerror = clearTap;
+      }
       window.speechSynthesis.speak(utter);
     }
 
@@ -1217,6 +1296,74 @@
       return `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M2 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M2 7c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/></svg>`;
     }
 
+    function getStoryCoverSvg(id) {
+      if (id === 'attic-signal') {
+        return `<svg viewBox="0 0 320 96" class="w-full h-24 rounded-xl" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <rect width="320" height="96" fill="#2F4254"/>
+          <circle cx="256" cy="24" r="14" fill="#F6E6B8" opacity="0.9"/>
+          <rect x="0" y="68" width="320" height="28" fill="#243341"/>
+          <polygon points="184,68 232,68 220,40 196,40" fill="#4C647A"/>
+          <rect x="200" y="46" width="16" height="16" rx="2" fill="#FBE8A6"/>
+          <polygon points="200,54 88,30 88,68" fill="#FBE8A6" opacity="0.22"/>
+          <circle cx="64" cy="26" r="2" fill="#DCE6F0" opacity="0.7"/>
+          <circle cx="118" cy="18" r="1.5" fill="#DCE6F0" opacity="0.6"/>
+          <circle cx="164" cy="28" r="1.8" fill="#DCE6F0" opacity="0.65"/>
+        </svg>`;
+      }
+      if (id === 'snack-bot') {
+        return `<svg viewBox="0 0 320 96" class="w-full h-24 rounded-xl" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <rect width="320" height="96" fill="#3C5442"/>
+          <rect x="0" y="72" width="320" height="24" fill="#2E4233"/>
+          <rect x="118" y="28" width="84" height="44" rx="10" fill="#E8EFE9"/>
+          <rect x="132" y="40" width="56" height="20" rx="6" fill="#5D8266"/>
+          <circle cx="147" cy="50" r="4" fill="#F6F9F6"/>
+          <circle cx="173" cy="50" r="4" fill="#F6F9F6"/>
+          <circle cx="136" cy="76" r="7" fill="#233027"/>
+          <circle cx="184" cy="76" r="7" fill="#233027"/>
+          <line x1="160" y1="28" x2="160" y2="16" stroke="#E8EFE9" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="160" cy="14" r="4" fill="#9BD1A6"/>
+        </svg>`;
+      }
+      if (id === 'midnight-octopi') {
+        return `<svg viewBox="0 0 320 96" class="w-full h-24 rounded-xl" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <rect width="320" height="96" fill="#4E3F54"/>
+          <path d="M0 64 Q40 54 80 64 T160 64 T240 64 T320 64 V96 H0 Z" fill="#3D3142"/>
+          <circle cx="160" cy="40" r="18" fill="#E89262"/>
+          <circle cx="153" cy="39" r="3" fill="#2B2229"/>
+          <circle cx="167" cy="39" r="3" fill="#2B2229"/>
+          <path d="M144 52 Q128 66 112 60" stroke="#E89262" stroke-width="6" fill="none" stroke-linecap="round"/>
+          <path d="M154 55 Q148 74 134 76" stroke="#E89262" stroke-width="6" fill="none" stroke-linecap="round"/>
+          <path d="M168 55 Q176 74 192 72" stroke="#E89262" stroke-width="6" fill="none" stroke-linecap="round"/>
+          <path d="M176 50 Q196 58 214 50" stroke="#E89262" stroke-width="6" fill="none" stroke-linecap="round"/>
+          <circle cx="72" cy="28" r="4" fill="#D5C6DC" opacity="0.4"/>
+          <circle cx="84" cy="42" r="2.5" fill="#D5C6DC" opacity="0.4"/>
+          <circle cx="242" cy="26" r="5" fill="#D5C6DC" opacity="0.35"/>
+        </svg>`;
+      }
+      if (id === 'buzzer-beater') {
+        return `<svg viewBox="0 0 320 96" class="w-full h-24 rounded-xl" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <rect width="320" height="96" fill="#6E442F"/>
+          <rect x="0" y="72" width="320" height="24" fill="#5A3625"/>
+          <path d="M62 70 Q152 4 236 42" stroke="#F6E0C2" stroke-width="2.5" stroke-dasharray="6 6" fill="none" opacity="0.65"/>
+          <circle cx="148" cy="26" r="13" fill="#D97A43"/>
+          <path d="M135 26 H161 M148 13 V39" stroke="#7A3C19" stroke-width="1.8" opacity="0.7"/>
+          <rect x="234" y="22" width="36" height="26" rx="3" fill="#F4EDE3" opacity="0.92"/>
+          <line x1="226" y1="44" x2="246" y2="44" stroke="#E06D3E" stroke-width="4" stroke-linecap="round"/>
+          <path d="M228 46 L232 62 H240 L244 46" stroke="#F4EDE3" stroke-width="2" fill="none" opacity="0.8"/>
+        </svg>`;
+      }
+      return `<svg viewBox="0 0 320 96" class="w-full h-24 rounded-xl" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <rect width="320" height="96" fill="#3C625B"/>
+        <rect x="0" y="70" width="320" height="26" fill="#31524C"/>
+        <path d="M142 18 H168 V50 Q168 62 182 64 Q194 66 194 74 Q194 82 178 82 H152 Q142 82 142 70 Z" fill="#A6E38D"/>
+        <rect x="142" y="24" width="26" height="7" fill="#FFFFFF" opacity="0.85"/>
+        <rect x="142" y="36" width="26" height="5" fill="#FFFFFF" opacity="0.6"/>
+        <polygon points="154,58 164,52 162,64" fill="#F29F4B"/>
+        <circle cx="96" cy="30" r="3" fill="#D5EFEA" opacity="0.5"/>
+        <circle cx="228" cy="34" r="4" fill="#D5EFEA" opacity="0.45"/>
+      </svg>`;
+    }
+
     function updateNavStyles() {
       const libBtn = document.getElementById('navLibrary');
       const parBtn = document.getElementById('navParent');
@@ -1274,11 +1421,9 @@
           ${STORIES.map(story => `
             <article class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 flex flex-col justify-between gap-4 hover:border-[var(--primary)] calm-transition">
               <div class="space-y-3">
-                <div class="flex items-center justify-between gap-2">
-                  <span class="inline-flex items-center justify-center w-10 h-10 rounded-xl text-white shrink-0" style="background:${story.accentTint}">
-                    ${getStoryIcon(story.icon)}
-                  </span>
-                  <span class="text-xs px-2.5 py-1 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">${escapeHtml(story.readTime)}</span>
+                <div class="relative overflow-hidden rounded-xl border border-[var(--border)]">
+                  ${getStoryCoverSvg(story.id)}
+                  <span class="absolute top-2 right-2 text-xs px-2.5 py-0.5 rounded-full bg-black/55 text-white backdrop-blur-sm">${escapeHtml(story.readTime)}</span>
                 </div>
                 <div class="space-y-1">
                   <p class="text-xs font-medium text-[var(--muted-foreground)]">${escapeHtml(story.genre)} · Voice: ${escapeHtml((STORY_NARRATORS[story.id] || {}).name || 'Studio')}</p>
@@ -1286,7 +1431,7 @@
                   <p class="text-sm text-[var(--muted-foreground)] leading-relaxed">${escapeHtml(story.summary)}</p>
                 </div>
               </div>
-              <button data-start-story="${story.id}" class="tap-target w-full px-4 py-2.5 rounded-xl text-sm font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">
+              <button data-start-story="${story.id}" class="tap-target w-full px-4 py-2.5 rounded-xl text-sm font-semibold border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] hover:border-transparent calm-transition">
                 Start episode
               </button>
             </article>
@@ -1379,8 +1524,12 @@
 
       const tint = TINT_THEMES[state.prefs.tint] || TINT_THEMES.cream;
       const font = FONT_OPTIONS[state.prefs.font] || FONT_OPTIONS.rounded;
-      const totalApprox = 5;
+      const totalApprox = getStoryPathLength(story);
       const pct = Math.min(100, Math.round((session.cardsRead / totalApprox) * 100));
+      const guideMode = state.localPrefs?.guideMode || 'dim';
+      const guideClass = guideMode === 'band' ? 'guide-band' : (guideMode === 'highlight' ? 'guide-highlight' : 'guide-dim');
+      const highlightMode = state.localPrefs?.highlightMode || 'sentence-word';
+      const lastChoiceNodeId = [...session.history].reverse().find(nid => story.nodes[nid]?.choices);
 
       const turnLabel = node.turn === 'parent' ? "Buddy’s turn" : "Your turn";
       const turnStyle = node.turn === 'parent'
@@ -1410,15 +1559,66 @@
             </div>
           </div>
 
-          <div class="flex items-center gap-2">
-            <button id="toggleRulerBtn" class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition ${state.prefs.rulerOn ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--card)] text-[var(--foreground)] border-[var(--border)]'}">
-              Focus Ruler: ${state.prefs.rulerOn ? 'On' : 'Off'}
+          <div class="flex flex-wrap items-center gap-2">
+            <button id="quickTweakBtn" aria-expanded="${readerQuickTweakOpen ? 'true' : 'false'}" class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition ${readerQuickTweakOpen ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--card)] text-[var(--foreground)] border-[var(--border)]'}">
+              Aa / Tint
+            </button>
+            <button id="toggleBuddyBtn" aria-pressed="${state.prefs.buddyRead ? 'true' : 'false'}" class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition bg-[var(--card)] text-[var(--foreground)] border-[var(--border)]">
+              ${state.prefs.buddyRead ? 'Buddy' : 'Solo'}
+            </button>
+            <button id="toggleRulerBtn" aria-pressed="${state.prefs.rulerOn ? 'true' : 'false'}" class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition ${state.prefs.rulerOn ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--card)] text-[var(--foreground)] border-[var(--border)]'}">
+              Focus: ${state.prefs.rulerOn ? 'On' : 'Off'}
             </button>
             <button id="restEyesBtn" class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)]">
               Rest my eyes
             </button>
           </div>
         </div>
+
+        ${readerQuickTweakOpen ? `
+          <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-xs text-[var(--muted-foreground)] mr-1">Tint:</span>
+                ${Object.values(TINT_THEMES).map(t => `
+                  <button data-quick-tint="${t.id}" aria-pressed="${state.prefs.tint === t.id ? 'true' : 'false'}" class="tap-target px-2.5 py-1 rounded-lg text-xs font-medium border inline-flex items-center gap-1.5 ${state.prefs.tint === t.id ? 'border-[var(--primary)] bg-[var(--background)] text-[var(--foreground)]' : 'border-[var(--border)] text-[var(--muted-foreground)]'}">
+                    <span class="w-3 h-3 rounded-full border border-black/20" style="background:${t.swatch}"></span>
+                    ${escapeHtml(t.label.split(' ')[0])}
+                  </button>
+                `).join('')}
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="text-xs text-[var(--muted-foreground)]">Size:</span>
+                <button id="quickSizeDown" class="tap-target px-3 py-1 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">A-</button>
+                <span class="text-xs font-mono text-[var(--foreground)] min-w-[38px] text-center">${state.prefs.fontSize}px</span>
+                <button id="quickSizeUp" class="tap-target px-3 py-1 rounded-lg text-xs font-semibold border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]">A+</button>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-3 pt-2 border-t border-[var(--border)]">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-xs text-[var(--muted-foreground)]">Guide:</span>
+                ${[
+                  { id: 'dim', label: 'Dim others' },
+                  { id: 'highlight', label: 'Highlight only' },
+                  { id: 'band', label: 'Line band' }
+                ].map(gm => `
+                  <button data-quick-guide="${gm.id}" aria-pressed="${guideMode === gm.id ? 'true' : 'false'}" class="tap-target px-2.5 py-1 rounded-lg text-xs font-medium border ${guideMode === gm.id ? 'border-[var(--primary)] bg-[var(--background)] text-[var(--foreground)]' : 'border-[var(--border)] text-[var(--muted-foreground)]'}">
+                    ${gm.label}
+                  </button>
+                `).join('')}
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="text-xs text-[var(--muted-foreground)]">Audio highlight:</span>
+                <button data-quick-hl="sentence-word" aria-pressed="${highlightMode === 'sentence-word' ? 'true' : 'false'}" class="tap-target px-2.5 py-1 rounded-lg text-xs font-medium border ${highlightMode === 'sentence-word' ? 'border-[var(--primary)] bg-[var(--background)] text-[var(--foreground)]' : 'border-[var(--border)] text-[var(--muted-foreground)]'}">
+                  Sentence + word
+                </button>
+                <button data-quick-hl="sentence" aria-pressed="${highlightMode === 'sentence' ? 'true' : 'false'}" class="tap-target px-2.5 py-1 rounded-lg text-xs font-medium border ${highlightMode === 'sentence' ? 'border-[var(--primary)] bg-[var(--background)] text-[var(--foreground)]' : 'border-[var(--border)] text-[var(--muted-foreground)]'}">
+                  Sentence only
+                </button>
+              </div>
+            </div>
+          </div>
+        ` : ''}
 
         <!-- Calm Progress Bar -->
         <div class="w-full h-2 rounded-full overflow-hidden bg-[var(--card)] border border-[var(--border)]">
@@ -1439,25 +1639,30 @@
                 </span>
               ` : `<span></span>`}
 
-              <button id="listenCardBtn" class="tap-target inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium calm-transition" style="background:${tint.surface}; color:${tint.ink}; border:1px solid ${tint.border};">
-                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
-                <span id="listenCardLabel">${
-                  (() => {
-                    const clip = audioClipIndex[getClipKey(story.id, session.nodeId)];
-                    const narr = (STORY_NARRATORS[story.id] || {}).name || 'Studio';
-                    if (state.prefs.voiceSource === 'parent-first' && clip && clip.kind !== 'studio') return 'Play custom voice';
-                    if (state.prefs.voiceSource !== 'device' && clip && clip.kind === 'studio') return 'Play custom clip';
-                    if (state.prefs.voiceSource !== 'device') return `Play ${escapeHtml(narr)}`;
-                    return 'Read card aloud';
-                  })()
-                }</span>
-              </button>
+              <div class="flex flex-wrap items-center gap-2">
+                <button id="hearSentenceBtn" class="tap-target inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium calm-transition" style="background:${tint.surface}; color:${tint.ink}; border:1px solid ${tint.border};">
+                  Hear sentence
+                </button>
+                <button id="listenCardBtn" class="tap-target inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium calm-transition" style="background:${tint.surface}; color:${tint.ink}; border:1px solid ${tint.border};">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                  <span id="listenCardLabel">${
+                    (() => {
+                      const clip = audioClipIndex[getClipKey(story.id, session.nodeId)];
+                      const narr = (STORY_NARRATORS[story.id] || {}).name || 'Studio';
+                      if (state.prefs.voiceSource === 'parent-first' && clip && clip.kind !== 'studio') return 'Play custom voice';
+                      if (state.prefs.voiceSource !== 'device' && clip && clip.kind === 'studio') return 'Play custom clip';
+                      if (state.prefs.voiceSource !== 'device') return `Play ${escapeHtml(narr)}`;
+                      return 'Read card aloud';
+                    })()
+                  }</span>
+                </button>
+              </div>
             </div>
 
             <!-- Story Text -->
             <p
               id="readingText"
-              class="reading-card-text ${state.prefs.rulerOn ? 'ruler-active' : ''}"
+              class="reading-card-text ${state.prefs.rulerOn ? `ruler-active ${guideClass}` : ''}"
               style="
                 font-family:${font.stack};
                 font-size:${state.prefs.fontSize}px;
@@ -1470,14 +1675,29 @@
             </p>
 
             <p class="text-xs" style="color:${tint.muted};">
-              ${state.prefs.rulerOn ? 'Tip: Tap any sentence to move the focus highlight, or tap a word to hear it.' : 'Tip: Tap any tricky word to hear it read aloud.'}
+              ${state.prefs.rulerOn ? 'Tip: First tap moves the focus bar. Tap a word inside the highlighted sentence to hear it.' : 'Tip: Tap any tricky word to hear it read aloud.'}
             </p>
 
             ${node.ending ? `
-              <div class="rounded-2xl p-4 space-y-1 border" style="background:${tint.surface}; border-color:${tint.border};">
+              <div class="rounded-2xl p-4 space-y-2 border" style="background:${tint.surface}; border-color:${tint.border};">
                 <p class="text-xs font-semibold uppercase tracking-wide" style="color:${tint.muted};">Episode complete</p>
                 <p class="text-base font-semibold" style="color:${tint.ink};">${escapeHtml(node.ending)}</p>
                 <p class="text-sm" style="color:${tint.muted};">${escapeHtml(node.endingNote)}</p>
+                ${STORY_CHAT_PROMPTS[story.id] ? `
+                  <p class="text-xs pt-2 border-t" style="border-color:${tint.border}; color:${tint.ink};">
+                    <strong>Optional chat:</strong> ${escapeHtml(STORY_CHAT_PROMPTS[story.id])}
+                  </p>
+                ` : ''}
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  ${lastChoiceNodeId ? `
+                    <button id="replayChoiceBtn" class="tap-target px-3.5 py-2 rounded-xl text-xs font-semibold border calm-transition" style="background:${tint.bg}; border-color:${tint.border}; color:${tint.ink};">
+                      Try the other choice
+                    </button>
+                  ` : ''}
+                  <button id="pickAnotherStoryBtn" class="tap-target px-3.5 py-2 rounded-xl text-xs font-semibold border calm-transition" style="background:${tint.bg}; border-color:${tint.border}; color:${tint.ink};">
+                    Pick another story
+                  </button>
+                </div>
               </div>
             ` : ''}
 
@@ -1541,6 +1761,79 @@
       document.getElementById('toggleRulerBtn').addEventListener('click', () => {
         state.prefs.rulerOn = !state.prefs.rulerOn;
         saveState();
+        render();
+      });
+
+      document.getElementById('quickTweakBtn')?.addEventListener('click', () => {
+        readerQuickTweakOpen = !readerQuickTweakOpen;
+        render();
+      });
+
+      document.getElementById('toggleBuddyBtn')?.addEventListener('click', () => {
+        state.prefs.buddyRead = !state.prefs.buddyRead;
+        saveState();
+        render();
+      });
+
+      document.querySelectorAll('[data-quick-tint]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.prefs.tint = btn.dataset.quickTint;
+          saveState();
+          render();
+        });
+      });
+
+      document.getElementById('quickSizeDown')?.addEventListener('click', () => {
+        state.prefs.fontSize = Math.max(18, state.prefs.fontSize - 1);
+        saveState();
+        render();
+      });
+
+      document.getElementById('quickSizeUp')?.addEventListener('click', () => {
+        state.prefs.fontSize = Math.min(28, state.prefs.fontSize + 1);
+        saveState();
+        render();
+      });
+
+      document.querySelectorAll('[data-quick-guide]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.localPrefs.guideMode = btn.dataset.quickGuide;
+          saveState();
+          render();
+        });
+      });
+
+      document.querySelectorAll('[data-quick-hl]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.localPrefs.highlightMode = btn.dataset.quickHl;
+          saveState();
+          render();
+        });
+      });
+
+      document.getElementById('hearSentenceBtn')?.addEventListener('click', () => {
+        const sentence = node.sentences[session.focusedIdx] || node.sentences[0];
+        if (!sentence) return;
+        const sentEl = document.querySelector(`[data-sentence-idx="${session.focusedIdx}"]`);
+        speakText(sentence, sentEl);
+      });
+
+      document.getElementById('replayChoiceBtn')?.addEventListener('click', () => {
+        stopSpeech();
+        const choiceIdx = [...session.history].reverse().findIndex(nid => story.nodes[nid]?.choices);
+        if (choiceIdx === -1) return;
+        const realIdx = session.history.length - 1 - choiceIdx;
+        const targetNodeId = session.history[realIdx];
+        session.history = session.history.slice(0, realIdx);
+        session.nodeId = targetNodeId;
+        session.cardsRead = Math.max(1, session.history.length + 1);
+        session.focusedIdx = 0;
+        render();
+      });
+
+      document.getElementById('pickAnotherStoryBtn')?.addEventListener('click', () => {
+        stopSpeech();
+        state.view = 'library';
         render();
       });
 
@@ -1669,11 +1962,10 @@
           if (state.prefs.rulerOn && idx !== session.focusedIdx) {
             session.focusedIdx = idx;
             render();
-            if (wordEl && wordEl.dataset.word) {
-              speakText(wordEl.dataset.word);
-            }
-          } else if (wordEl && wordEl.dataset.word) {
-            speakText(wordEl.dataset.word);
+            return;
+          }
+          if (wordEl && wordEl.dataset.word) {
+            speakText(wordEl.dataset.word, wordEl);
           }
         });
       });
@@ -2444,6 +2736,7 @@
     // Main Render Dispatcher & Global Nav
     // -------------------------------------------------------------------------
     function render() {
+      applyLocalCssVars();
       updateNavStyles();
       if (state.view === 'reader') {
         renderReader();

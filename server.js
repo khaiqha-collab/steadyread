@@ -25,6 +25,7 @@ const PUBLIC_FILES = new Set([
   '/firebase-sync.js',
   '/audio-timings.json',
   '/manifest.webmanifest',
+  '/icon.svg',
   '/firebase-applet-config.json'
 ]);
 
