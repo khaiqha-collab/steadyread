@@ -641,6 +641,18 @@
     };
 
     let readerQuickTweakOpen = false;
+    let parentTab = 'comfort'; // 'comfort' | 'voices' | 'log'
+
+    function getCardDisplayLabel(story, nid, idx) {
+      const node = story?.nodes?.[nid];
+      if (!node) return `Card ${idx + 1}`;
+      if (node.ending) return `Card ${idx + 1} — Ending`;
+      if (node.choices) return `Card ${idx + 1} — Choice`;
+      const prevChoices = Object.values(story.nodes).flatMap(n => n.choices || []);
+      const matched = prevChoices.find(c => c.target === nid);
+      if (matched) return `Card ${idx + 1} — Branch: ${matched.label.slice(0, 28)}${matched.label.length > 28 ? '…' : ''}`;
+      return `Card ${idx + 1} — ${node.turn === 'parent' ? 'Buddy turn' : 'Reader turn'}`;
+    }
 
     const VOICE_SOURCES = {
       'parent-first': {
@@ -1472,6 +1484,7 @@
       const clearBtn = document.getElementById('clearBookmarkBtn');
       if (clearBtn) {
         clearBtn.addEventListener('click', () => {
+          if (!confirm('Clear your saved reading spot?')) return;
           state.bookmark = null;
           saveState();
           render();
@@ -2099,7 +2112,7 @@
             presetLabel: getPresetSummary()
           };
           state.logs.unshift(newEntry);
-          state.logs = state.logs.slice(0, 25);
+          state.logs = state.logs.slice(0, 100);
           state.pendingCheckin = null;
           state.activeSession = null;
           saveState();
@@ -2141,6 +2154,9 @@
       const container = document.getElementById('viewContainer');
       const tint = TINT_THEMES[state.prefs.tint] || TINT_THEMES.cream;
       const font = FONT_OPTIONS[state.prefs.font] || FONT_OPTIONS.rounded;
+      const guideMode = state.localPrefs?.guideMode || 'dim';
+      const dimOpacity = Number.isFinite(Number(state.localPrefs?.dimOpacity)) ? Number(state.localPrefs.dimOpacity) : 0.35;
+      const highlightMode = state.localPrefs?.highlightMode || 'sentence-word';
 
       const goodCount = state.logs.filter(l => l.comfort === 'good').length;
       const tiredCount = state.logs.filter(l => l.comfort === 'tired').length;
@@ -2152,338 +2168,416 @@
         strain: 'Swimming / ache'
       };
 
+      const syncStatusText = cloudUser
+        ? 'Synced to your account'
+        : 'Saved locally on this device';
+
+      const studioStory = STORIES.find(s => s.id === studioState.storyId) || STORIES[0];
+      const studioNodeIds = Object.keys(studioStory.nodes);
+      if (!studioStory.nodes[studioState.nodeId]) studioState.nodeId = studioStory.startNode;
+      const studioNode = studioStory.nodes[studioState.nodeId];
+      const studioNodeIdx = Math.max(0, studioNodeIds.indexOf(studioState.nodeId));
+      const nextStudioNodeId = studioNodeIds[(studioNodeIdx + 1) % studioNodeIds.length];
+      const clipKey = getClipKey(studioStory.id, studioState.nodeId);
+      const savedClip = audioClipIndex[clipKey];
+      const totalCards = getTotalCardCount();
+      const totalSaved = Object.keys(audioClipIndex).length;
+
       container.innerHTML = `
         <section class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
           <div>
             <h1 class="text-xl sm:text-2xl font-semibold text-[var(--foreground)]">Settings &amp; Log</h1>
-            <p class="text-sm text-[var(--muted-foreground)]">Dial in comfort presets once, and glance at eye-comfort check-ins over time.</p>
+            <p class="text-sm text-[var(--muted-foreground)]">Dial in comfort presets, manage voices, and review eye-comfort check-ins.</p>
           </div>
           <button id="parentBackBtn" class="tap-target self-start sm:self-auto px-4 py-2 rounded-xl text-sm font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">
             Back to Stories
           </button>
         </section>
 
-        <!-- Visual Comfort Preset Tuner + Live Preview -->
-        <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 space-y-4">
-            <h2 class="text-sm font-semibold text-[var(--foreground)]">Visual Comfort Preset</h2>
+        <!-- Calm Tab Navigation -->
+        <div role="tablist" aria-label="Settings sections" class="flex flex-wrap gap-2 border-b border-[var(--border)] pb-3">
+          ${[
+            { id: 'comfort', label: 'Comfort' },
+            { id: 'voices', label: 'Voices' },
+            { id: 'log', label: `Log & Notes (${state.logs.length})` }
+          ].map(tab => `
+            <button
+              role="tab"
+              aria-selected="${parentTab === tab.id ? 'true' : 'false'}"
+              data-parent-tab="${tab.id}"
+              class="tap-target px-4 py-2 rounded-xl text-sm font-medium border calm-transition ${parentTab === tab.id ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--card)] text-[var(--foreground)] border-[var(--border)] hover:border-[var(--primary)]'}"
+            >
+              ${escapeHtml(tab.label)}
+            </button>
+          `).join('')}
+        </div>
 
-            <!-- Paper Tint -->
-            <div class="space-y-2">
-              <label class="block text-xs font-medium text-[var(--muted-foreground)]">Low-glare paper tint</label>
-              <div class="flex flex-wrap gap-2">
-                ${Object.values(TINT_THEMES).map(t => `
-                  <button
-                    data-tint="${t.id}"
-                    class="tap-target inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition ${state.prefs.tint === t.id ? 'border-[var(--primary)] bg-[var(--background)] text-[var(--foreground)]' : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]'}"
-                  >
-                    <span class="w-3.5 h-3.5 rounded-full border border-black/20" style="background:${t.swatch}"></span>
-                    ${escapeHtml(t.label)}
-                  </button>
-                `).join('')}
+        ${parentTab === 'comfort' ? `
+          <!-- Visual Comfort Preset Tuner + Live Preview -->
+          <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 space-y-4">
+              <h2 class="text-sm font-semibold text-[var(--foreground)]">Visual Comfort Preset</h2>
+
+              <!-- Paper Tint -->
+              <div class="space-y-2">
+                <label class="block text-xs font-medium text-[var(--muted-foreground)]">Low-glare paper tint</label>
+                <div class="flex flex-wrap gap-2">
+                  ${Object.values(TINT_THEMES).map(t => `
+                    <button
+                      data-tint="${t.id}"
+                      aria-pressed="${state.prefs.tint === t.id ? 'true' : 'false'}"
+                      class="tap-target inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition ${state.prefs.tint === t.id ? 'border-[var(--primary)] ring-1 ring-[var(--primary)] bg-[var(--background)] text-[var(--foreground)]' : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]'}"
+                    >
+                      <span class="w-3.5 h-3.5 rounded-full border border-black/20" style="background:${t.swatch}"></span>
+                      ${escapeHtml(t.label)}
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- Font Style -->
+              <div class="space-y-2">
+                <label class="block text-xs font-medium text-[var(--muted-foreground)]">Font style</label>
+                <div class="flex flex-wrap gap-2">
+                  ${Object.values(FONT_OPTIONS).map(f => `
+                    <button
+                      data-font="${f.id}"
+                      aria-pressed="${state.prefs.font === f.id ? 'true' : 'false'}"
+                      class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition ${state.prefs.font === f.id ? 'border-[var(--primary)] ring-1 ring-[var(--primary)] bg-[var(--background)] text-[var(--foreground)]' : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]'}"
+                      style="font-family:${f.stack};"
+                    >
+                      ${escapeHtml(f.label)}
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- Sliders -->
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
+                  <span class="flex justify-between">
+                    <span>Text size</span>
+                    <span id="valFontSize" class="font-mono text-[var(--foreground)]">${state.prefs.fontSize}px</span>
+                  </span>
+                  <input id="optFontSize" type="range" min="18" max="28" step="1" value="${state.prefs.fontSize}" class="w-full" />
+                </label>
+
+                <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
+                  <span class="flex justify-between">
+                    <span>Line spacing</span>
+                    <span id="valLineHeight" class="font-mono text-[var(--foreground)]">${state.prefs.lineHeight.toFixed(1)}×</span>
+                  </span>
+                  <input id="optLineHeight" type="range" min="1.5" max="2.5" step="0.1" value="${state.prefs.lineHeight}" class="w-full" />
+                </label>
+
+                <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
+                  <span class="flex justify-between">
+                    <span>Letter spacing</span>
+                    <span id="valLetterSpacing" class="font-mono text-[var(--foreground)]">${state.prefs.letterSpacing.toFixed(2)}em</span>
+                  </span>
+                  <input id="optLetterSpacing" type="range" min="0" max="0.1" step="0.01" value="${state.prefs.letterSpacing}" class="w-full" />
+                </label>
+
+                <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
+                  <span class="flex justify-between">
+                    <span>Line width</span>
+                    <span id="valMaxWidth" class="font-mono text-[var(--foreground)]">${state.prefs.maxWidthCh} ch</span>
+                  </span>
+                  <input id="optMaxWidth" type="range" min="36" max="70" step="2" value="${state.prefs.maxWidthCh}" class="w-full" />
+                </label>
+              </div>
+
+              <!-- Reading Guide Mode (stored locally) -->
+              <div class="pt-3 border-t border-[var(--border)] space-y-3">
+                <div class="space-y-1.5">
+                  <p class="text-xs font-medium text-[var(--muted-foreground)]">Focus Ruler style <span class="font-normal">(this device)</span></p>
+                  <div class="flex flex-wrap gap-2">
+                    ${[
+                      { id: 'dim', label: 'Dim others' },
+                      { id: 'highlight', label: 'Highlight only' },
+                      { id: 'band', label: 'Line band' }
+                    ].map(gm => `
+                      <button data-guide-mode="${gm.id}" aria-pressed="${guideMode === gm.id ? 'true' : 'false'}" class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition ${guideMode === gm.id ? 'border-[var(--primary)] ring-1 ring-[var(--primary)] bg-[var(--background)] text-[var(--foreground)]' : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]'}">
+                        ${gm.label}
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
+                  <span class="flex justify-between">
+                    <span>Dimmed sentence opacity</span>
+                    <span id="valDimOpacity" class="font-mono text-[var(--foreground)]">${Math.round(dimOpacity * 100)}%</span>
+                  </span>
+                  <input id="optDimOpacity" type="range" min="0.2" max="0.65" step="0.05" value="${dimOpacity}" class="w-full" />
+                </label>
+
+                <div class="space-y-1.5">
+                  <p class="text-xs font-medium text-[var(--muted-foreground)]">Audio read-along highlight <span class="font-normal">(this device)</span></p>
+                  <div class="flex flex-wrap gap-2">
+                    ${[
+                      { id: 'sentence-word', label: 'Sentence + moving word' },
+                      { id: 'sentence', label: 'Sentence only (calmer)' }
+                    ].map(hm => `
+                      <button data-highlight-mode="${hm.id}" aria-pressed="${highlightMode === hm.id ? 'true' : 'false'}" class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition ${highlightMode === hm.id ? 'border-[var(--primary)] ring-1 ring-[var(--primary)] bg-[var(--background)] text-[var(--foreground)]' : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]'}">
+                        ${hm.label}
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+              </div>
+
+              <!-- Toggles -->
+              <div class="pt-2 border-t border-[var(--border)] flex flex-wrap gap-3">
+                <label class="inline-flex items-center gap-2 text-sm text-[var(--foreground)] cursor-pointer tap-target">
+                  <input id="optBuddyRead" type="checkbox" ${state.prefs.buddyRead ? 'checked' : ''} class="w-4 h-4 accent-[var(--primary)]" />
+                  <span>Buddy Read turns (reader &amp; buddy)</span>
+                </label>
+                <label class="inline-flex items-center gap-2 text-sm text-[var(--foreground)] cursor-pointer tap-target">
+                  <input id="optRulerOn" type="checkbox" ${state.prefs.rulerOn ? 'checked' : ''} class="w-4 h-4 accent-[var(--primary)]" />
+                  <span>Focus Ruler on by default</span>
+                </label>
               </div>
             </div>
 
-            <!-- Font Style -->
-            <div class="space-y-2">
-              <label class="block text-xs font-medium text-[var(--muted-foreground)]">Font style</label>
-              <div class="flex flex-wrap gap-2">
-                ${Object.values(FONT_OPTIONS).map(f => `
-                  <button
-                    data-font="${f.id}"
-                    class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition ${state.prefs.font === f.id ? 'border-[var(--primary)] bg-[var(--background)] text-[var(--foreground)]' : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]'}"
-                    style="font-family:${f.stack};"
-                  >
-                    ${escapeHtml(f.label)}
-                  </button>
-                `).join('')}
+            <!-- Live Preview Card -->
+            <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 flex flex-col justify-between gap-4">
+              <div class="space-y-1">
+                <h2 class="text-sm font-semibold text-[var(--foreground)]">Live Preview</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">Changes apply automatically on the next story card.</p>
               </div>
-            </div>
 
-            <!-- Sliders -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-              <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
-                <span class="flex justify-between">
-                  <span>Text size</span>
-                  <span id="valFontSize" class="font-mono text-[var(--foreground)]">${state.prefs.fontSize}px</span>
-                </span>
-                <input id="optFontSize" type="range" min="18" max="28" step="1" value="${state.prefs.fontSize}" class="w-full" />
-              </label>
+              <div class="rounded-2xl p-5 border calm-transition flex-1 flex flex-col justify-center gap-4" style="background:${tint.bg}; border-color:${tint.border};">
+                ${state.prefs.buddyRead ? `
+                  <span class="self-start inline-flex items-center px-3 py-1 rounded-full text-xs font-medium" style="background:${tint.focusBg}; color:${tint.ink}; border:1px solid ${tint.border};">
+                    Your turn
+                  </span>
+                ` : ''}
+                <p
+                  id="livePreviewText"
+                  class="reading-card-text mx-auto ${state.prefs.rulerOn ? `ruler-active ${guideMode === 'band' ? 'guide-band' : (guideMode === 'highlight' ? 'guide-highlight' : 'guide-dim')}` : ''}"
+                  style="
+                    font-family:${font.stack};
+                    font-size:${state.prefs.fontSize}px;
+                    line-height:${state.prefs.lineHeight};
+                    letter-spacing:${state.prefs.letterSpacing}em;
+                    max-width:${state.prefs.maxWidthCh}ch;
+                    color:${tint.ink};
+                  "
+                >
+                  <span class="sentence-span is-focused" style="${state.prefs.rulerOn ? `background:${tint.focusBg};` : ''}">Short, <span class="word-chip ${highlightMode === 'sentence-word' ? 'is-spoken-word' : ''}">short,</span> long.</span>
+                  <span class="sentence-span">The greenhouse light blinked again from behind the neighbor’s fence.</span>
+                </p>
+              </div>
 
-              <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
-                <span class="flex justify-between">
-                  <span>Line spacing</span>
-                  <span id="valLineHeight" class="font-mono text-[var(--foreground)]">${state.prefs.lineHeight.toFixed(1)}×</span>
-                </span>
-                <input id="optLineHeight" type="range" min="1.5" max="2.5" step="0.1" value="${state.prefs.lineHeight}" class="w-full" />
-              </label>
-
-              <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
-                <span class="flex justify-between">
-                  <span>Letter spacing</span>
-                  <span id="valLetterSpacing" class="font-mono text-[var(--foreground)]">${state.prefs.letterSpacing.toFixed(2)}em</span>
-                </span>
-                <input id="optLetterSpacing" type="range" min="0" max="0.1" step="0.01" value="${state.prefs.letterSpacing}" class="w-full" />
-              </label>
-
-              <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
-                <span class="flex justify-between">
-                  <span>Line width</span>
-                  <span id="valMaxWidth" class="font-mono text-[var(--foreground)]">${state.prefs.maxWidthCh} ch</span>
-                </span>
-                <input id="optMaxWidth" type="range" min="36" max="70" step="2" value="${state.prefs.maxWidthCh}" class="w-full" />
-              </label>
-            </div>
-
-            <!-- Toggles -->
-            <div class="pt-2 border-t border-[var(--border)] flex flex-wrap gap-3">
-              <label class="inline-flex items-center gap-2 text-sm text-[var(--foreground)] cursor-pointer tap-target">
-                <input id="optBuddyRead" type="checkbox" ${state.prefs.buddyRead ? 'checked' : ''} class="w-4 h-4 accent-[var(--primary)]" />
-                <span>Buddy Read turns (reader &amp; buddy)</span>
-              </label>
-              <label class="inline-flex items-center gap-2 text-sm text-[var(--foreground)] cursor-pointer tap-target">
-                <input id="optRulerOn" type="checkbox" ${state.prefs.rulerOn ? 'checked' : ''} class="w-4 h-4 accent-[var(--primary)]" />
-                <span>Focus Ruler on by default</span>
-              </label>
-            </div>
-          </div>
-
-          <!-- Live Preview Card -->
-          <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 flex flex-col justify-between gap-4">
-            <div class="space-y-1">
-              <h2 class="text-sm font-semibold text-[var(--foreground)]">Live Preview</h2>
-              <p class="text-xs text-[var(--muted-foreground)]">Changes save automatically for the next story card.</p>
-            </div>
-
-            <div class="rounded-2xl p-5 border calm-transition flex-1 flex items-center" style="background:${tint.bg}; border-color:${tint.border};">
-              <p
-                id="livePreviewText"
-                class="reading-card-text mx-auto"
-                style="
-                  font-family:${font.stack};
-                  font-size:${state.prefs.fontSize}px;
-                  line-height:${state.prefs.lineHeight};
-                  letter-spacing:${state.prefs.letterSpacing}em;
-                  max-width:${state.prefs.maxWidthCh}ch;
-                  color:${tint.ink};
-                "
-              >
-                <span class="sentence-span is-focused" style="${state.prefs.rulerOn ? `background:${tint.focusBg};` : ''}">Short, short, long.</span>
-                <span class="sentence-span" style="${state.prefs.rulerOn ? 'opacity:0.32;' : ''}">The greenhouse light blinked again from behind the neighbor’s fence.</span>
+              <p class="text-xs text-[var(--muted-foreground)]">
+                Active preset: <span id="activePresetSummary" class="font-medium text-[var(--foreground)]">${escapeHtml(getPresetSummary())}</span>
               </p>
             </div>
-
-            <p class="text-xs text-[var(--muted-foreground)]">
-              Active preset: <span id="activePresetSummary" class="font-medium text-[var(--foreground)]">${escapeHtml(getPresetSummary())}</span>
-            </p>
-          </div>
-        </section>
-
-        <!-- Eye Comfort Check-In Log -->
-        <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="space-y-0.5">
-              <h2 class="text-sm font-semibold text-[var(--foreground)]">Session &amp; Eye-Comfort Log</h2>
-              <p class="text-xs text-[var(--muted-foreground)]">Helpful to bring to visual therapy check-ins to spot which tints and lengths feel easiest.</p>
-            </div>
-            <div class="flex items-center gap-2 text-xs">
-              <span class="px-2.5 py-1 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">Good: ${goodCount}</span>
-              <span class="px-2.5 py-1 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">Tired: ${tiredCount}</span>
-              <span class="px-2.5 py-1 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">Strain: ${strainCount}</span>
-            </div>
-          </div>
-
-          ${state.logs.length === 0 ? `
-            <p class="text-sm text-[var(--muted-foreground)] py-3">No sessions logged yet. Finish an episode or tap “Rest my eyes” to record one.</p>
-          ` : `
-            <div class="divide-y divide-[var(--border)] border-t border-[var(--border)]">
-              ${state.logs.map(entry => `
-                <div class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-sm">
-                  <div class="min-w-0">
-                    <p class="font-medium text-[var(--foreground)]">${escapeHtml(entry.storyTitle)} <span class="text-xs font-normal text-[var(--muted-foreground)]">· ${entry.cardsRead} cards · ${escapeHtml(entry.outcome)}</span></p>
-                    <p class="text-xs text-[var(--muted-foreground)]">${escapeHtml(entry.date)} · ${escapeHtml(entry.presetLabel)}</p>
-                  </div>
-                  <span class="self-start sm:self-auto px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] shrink-0">
-                    ${escapeHtml(comfortLabel[entry.comfort] || entry.comfort)}
-                  </span>
-                </div>
-              `).join('')}
-            </div>
-          `}
-        </section>
-
-        <!-- Read-Aloud Voice Controls (Both Options: Parent Recording + Studio Narration) -->
-        <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 space-y-5">
-          <div class="flex flex-wrap items-start justify-between gap-2">
-            <div class="space-y-0.5">
-              <h2 class="text-sm font-semibold text-[var(--foreground)]">Story Voice &amp; Narration</h2>
-              <p class="text-xs text-[var(--muted-foreground)]">Choose between your own recorded voice, custom studio audio clips, or the tuned device narrator.</p>
-            </div>
-            <button id="testVoiceBtn" class="tap-target px-3.5 py-2 rounded-xl text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] shrink-0">
-              Preview fallback
-            </button>
-          </div>
-
-          <!-- Voice Priority Mode -->
-          <div class="space-y-2">
-            <p class="text-xs font-medium text-[var(--muted-foreground)]">Which voice plays on story cards?</p>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              ${Object.values(VOICE_SOURCES).map(src => `
-                <button
-                  data-voice-source="${src.id}"
-                  class="tap-target text-left rounded-xl p-3 border calm-transition ${state.prefs.voiceSource === src.id ? 'border-[var(--primary)] bg-[var(--background)]' : 'border-[var(--border)] bg-[var(--background)] opacity-80'}"
-                >
-                  <span class="block text-xs font-semibold text-[var(--foreground)]">${escapeHtml(src.label)}</span>
-                  <span class="block text-xs text-[var(--muted-foreground)] leading-snug mt-0.5">${escapeHtml(src.desc)}</span>
-                </button>
-              `).join('')}
-            </div>
-          </div>
-
-          <!-- Option 1: Parent Recording & Studio Clip Studio -->
-          ${(() => {
-            const studioStory = STORIES.find(s => s.id === studioState.storyId) || STORIES[0];
-            const nodeIds = Object.keys(studioStory.nodes);
-            if (!studioStory.nodes[studioState.nodeId]) studioState.nodeId = studioStory.startNode;
-            const studioNode = studioStory.nodes[studioState.nodeId];
-            const clipKey = getClipKey(studioStory.id, studioState.nodeId);
-            const savedClip = audioClipIndex[clipKey];
-            const totalCards = getTotalCardCount();
-            const totalSaved = Object.keys(audioClipIndex).length;
-            return `
-              <div class="rounded-2xl p-4 bg-[var(--background)] border border-[var(--border)] space-y-4">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 class="text-xs font-semibold uppercase tracking-wide text-[var(--primary)]">Narration Studio · Record or Upload</h3>
-                    <p class="text-xs text-[var(--muted-foreground)] mt-0.5">Saved clips live right in this browser (no account needed) and play automatically in the reader.</p>
-                  </div>
-                  <span class="px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)]">
-                    ${totalSaved} of ${totalCards} cards have audio
-                  </span>
-                </div>
-
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label class="block space-y-1 text-xs text-[var(--muted-foreground)]">
-                    <span>Story</span>
-                    <select id="studioStorySelect" class="w-full rounded-xl px-3 py-2 text-sm bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]">
-                      ${STORIES.map(s => `
-                        <option value="${s.id}" ${s.id === studioStory.id ? 'selected' : ''}>${escapeHtml(s.title)} (${escapeHtml(s.genre)})</option>
-                      `).join('')}
-                    </select>
-                  </label>
-
-                  <label class="block space-y-1 text-xs text-[var(--muted-foreground)]">
-                    <span>Card</span>
-                    <select id="studioNodeSelect" class="w-full rounded-xl px-3 py-2 text-sm bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]">
-                      ${nodeIds.map((nid, idx) => {
-                        const hasClip = Boolean(audioClipIndex[getClipKey(studioStory.id, nid)]);
-                        return `<option value="${nid}" ${nid === studioState.nodeId ? 'selected' : ''}>Card ${idx + 1} (${nid})${hasClip ? ' · ✓ Audio saved' : ''}</option>`;
-                      }).join('')}
-                    </select>
-                  </label>
-                </div>
-
-                <!-- Card Script -->
-                <div class="rounded-xl p-3 bg-[var(--card)] border border-[var(--border)] space-y-1">
-                  <div class="flex items-center justify-between gap-2 text-xs">
-                    <span class="font-medium text-[var(--muted-foreground)]">Script to read aloud</span>
-                    ${savedClip ? `
-                      <span class="px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--background)] border border-[var(--primary)] text-[var(--primary)]">
-                        ${savedClip.kind === 'studio' ? 'Studio clip' : 'Custom recording'} saved
-                      </span>
-                    ` : `
-                      <span class="text-xs text-[var(--muted-foreground)]">No custom audio yet</span>
-                    `}
-                  </div>
-                  <p class="text-sm text-[var(--foreground)] leading-relaxed">${escapeHtml(studioNode.sentences.join(' '))}</p>
-                </div>
-
-                <!-- Record / Upload / Play / Delete Controls -->
-                <div class="flex flex-wrap items-center gap-2">
-                  <button
-                    id="studioRecordBtn"
-                    class="tap-target inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border calm-transition ${studioState.isRecording ? 'bg-red-600 text-white border-red-600' : 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent'}"
-                  >
-                    <span class="w-2.5 h-2.5 rounded-full ${studioState.isRecording ? 'bg-white' : 'bg-red-300'}"></span>
-                    ${studioState.isRecording ? `Stop recording (${studioState.recordingSec}s)` : 'Record my voice'}
-                  </button>
-
-                  <label class="tap-target inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] cursor-pointer">
-                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-                    Upload studio audio (.mp3/.m4a/.wav)
-                    <input id="studioUploadInput" type="file" accept="audio/*" class="hidden" />
-                  </label>
-
-                  ${savedClip ? `
-                    <button id="studioPlayBtn" class="tap-target px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)]">
-                      Play saved clip
-                    </button>
-                    <button id="studioDeleteBtn" class="tap-target px-3 py-2 rounded-xl text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] underline underline-offset-4">
-                      Delete
-                    </button>
-                  ` : ''}
-                </div>
+          </section>
+        ` : parentTab === 'voices' ? `
+          <!-- Read-Aloud Voice Controls -->
+          <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 space-y-5">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div class="space-y-0.5">
+                <h2 class="text-sm font-semibold text-[var(--foreground)]">Story Voice &amp; Narration</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">Choose between your own recordings, built-in story narrators, or the device voice.</p>
               </div>
-            `;
-          })()}
+              <button id="testVoiceBtn" class="tap-target px-3.5 py-2 rounded-xl text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] shrink-0">
+                Preview device voice
+              </button>
+            </div>
 
-          <!-- Option 2: Studio Character Target + Fallback Pacing -->
-          <div class="space-y-3 pt-1 border-t border-[var(--border)]">
-            <div class="space-y-1.5">
-              <p class="text-xs font-medium text-[var(--muted-foreground)]">Studio narrator character (for generated neural narration)</p>
+            <!-- Voice Priority Mode -->
+            <div class="space-y-2">
+              <p class="text-xs font-medium text-[var(--muted-foreground)]">Which voice plays on story cards?</p>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                ${Object.values(STUDIO_PERSONAS).map(p => `
+                ${Object.values(VOICE_SOURCES).map(src => `
                   <button
-                    data-studio-persona="${p.id}"
-                    class="tap-target text-left rounded-xl p-3 border calm-transition ${state.prefs.studioPersona === p.id ? 'border-[var(--primary)] bg-[var(--background)]' : 'border-[var(--border)] bg-[var(--background)] opacity-80'}"
+                    data-voice-source="${src.id}"
+                    aria-pressed="${state.prefs.voiceSource === src.id ? 'true' : 'false'}"
+                    class="tap-target text-left rounded-xl p-3 border calm-transition ${state.prefs.voiceSource === src.id ? 'border-[var(--primary)] ring-1 ring-[var(--primary)] bg-[var(--background)]' : 'border-[var(--border)] bg-[var(--background)] opacity-80'}"
                   >
-                    <span class="block text-xs font-semibold text-[var(--foreground)]">${escapeHtml(p.label)}</span>
-                    <span class="block text-xs text-[var(--muted-foreground)] leading-snug mt-0.5">${escapeHtml(p.desc)}</span>
+                    <span class="block text-xs font-semibold text-[var(--foreground)]">${escapeHtml(src.label)}</span>
+                    <span class="block text-xs text-[var(--muted-foreground)] leading-snug mt-0.5">${escapeHtml(src.desc)}</span>
                   </button>
                 `).join('')}
               </div>
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              ${Object.values(VOICE_STYLES).map(vs => `
+            <!-- Narration Studio -->
+            <div class="rounded-2xl p-4 bg-[var(--background)] border border-[var(--border)] space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 class="text-xs font-semibold uppercase tracking-wide text-[var(--primary)]">Narration Studio · Record or Upload</h3>
+                  <p class="text-xs text-[var(--muted-foreground)] mt-0.5">Recorded and uploaded clips stay in <strong>this browser only</strong> (they do not sync across devices even when signed in).</p>
+                </div>
+                <span class="px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)]">
+                  ${totalSaved} of ${totalCards} cards have custom audio
+                </span>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label class="block space-y-1 text-xs text-[var(--muted-foreground)]">
+                  <span>Story</span>
+                  <select id="studioStorySelect" class="w-full rounded-xl px-3 py-2 text-sm bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]">
+                    ${STORIES.map(s => `
+                      <option value="${s.id}" ${s.id === studioStory.id ? 'selected' : ''}>${escapeHtml(s.title)} (${escapeHtml(s.genre)})</option>
+                    `).join('')}
+                  </select>
+                </label>
+
+                <label class="block space-y-1 text-xs text-[var(--muted-foreground)]">
+                  <span>Card</span>
+                  <select id="studioNodeSelect" class="w-full rounded-xl px-3 py-2 text-sm bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]">
+                    ${studioNodeIds.map((nid, idx) => {
+                      const hasClip = Boolean(audioClipIndex[getClipKey(studioStory.id, nid)]);
+                      return `<option value="${nid}" ${nid === studioState.nodeId ? 'selected' : ''}>${escapeHtml(getCardDisplayLabel(studioStory, nid, idx))}${hasClip ? ' · ✓ Saved' : ''}</option>`;
+                    }).join('')}
+                  </select>
+                </label>
+              </div>
+
+              <!-- Card Script -->
+              <div class="rounded-xl p-3 bg-[var(--card)] border border-[var(--border)] space-y-1">
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <span class="font-medium text-[var(--muted-foreground)]">Script to read aloud</span>
+                  ${savedClip ? `
+                    <span class="px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--background)] border border-[var(--primary)] text-[var(--primary)]">
+                      ${savedClip.kind === 'studio' ? 'Studio clip' : 'Custom recording'} saved
+                    </span>
+                  ` : `
+                    <span class="text-xs text-[var(--muted-foreground)]">Using ${escapeHtml((STORY_NARRATORS[studioStory.id] || {}).name || 'Studio')} default</span>
+                  `}
+                </div>
+                <p class="text-sm text-[var(--foreground)] leading-relaxed">${escapeHtml(studioNode.sentences.join(' '))}</p>
+              </div>
+
+              <!-- Record / Upload / Play / Next / Delete Controls -->
+              <div class="flex flex-wrap items-center gap-2">
                 <button
-                  data-voice-style="${vs.id}"
-                  class="tap-target text-left rounded-xl p-3 border calm-transition ${state.prefs.voiceStyle === vs.id ? 'border-[var(--primary)] bg-[var(--background)]' : 'border-[var(--border)] bg-[var(--background)] opacity-80'}"
+                  id="studioRecordBtn"
+                  class="tap-target inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border calm-transition ${studioState.isRecording ? 'bg-red-600 text-white border-red-600' : 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent'}"
                 >
-                  <span class="block text-xs font-semibold text-[var(--foreground)]">${escapeHtml(vs.label)}</span>
-                  <span class="block text-xs text-[var(--muted-foreground)] leading-snug mt-0.5">${escapeHtml(vs.desc)}</span>
+                  <span class="w-2.5 h-2.5 rounded-full ${studioState.isRecording ? 'bg-white' : 'bg-red-300'}"></span>
+                  ${studioState.isRecording ? `Stop recording (${studioState.recordingSec}s)` : 'Record my voice'}
                 </button>
-              `).join('')}
+
+                <label class="tap-target inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] cursor-pointer">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                  Upload audio (max 10 MB)
+                  <input id="studioUploadInput" type="file" accept="audio/*" class="hidden" />
+                </label>
+
+                ${savedClip ? `
+                  <button id="studioPlayBtn" class="tap-target px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)]">
+                    Play saved clip
+                  </button>
+                  <button id="studioDeleteBtn" class="tap-target px-3 py-2 rounded-xl text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] underline underline-offset-4">
+                    Delete
+                  </button>
+                ` : ''}
+
+                <button id="studioNextCardBtn" data-next-node="${nextStudioNodeId}" class="tap-target ml-auto px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)]">
+                  Next card →
+                </button>
+              </div>
             </div>
 
-            <div class="space-y-1.5">
-              <label for="optVoiceSelect" class="block text-xs font-medium text-[var(--muted-foreground)]">Fallback device voice (natural voices ranked first)</label>
-              <select id="optVoiceSelect" class="w-full rounded-xl px-3 py-2.5 text-sm bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]">
-                <option value="">Auto-pick best natural voice (${escapeHtml(pickBestVoice()?.name || 'Device default')})</option>
-                ${getRankedEnglishVoices().map(v => `
-                  <option value="${escapeHtml(v.voiceURI)}" ${state.prefs.voiceURI === v.voiceURI ? 'selected' : ''}>
-                    ${escapeHtml(v.name)} (${escapeHtml(v.lang)})
-                  </option>
+            <!-- Fallback Pacing & Device Voice -->
+            <div class="space-y-3 pt-1 border-t border-[var(--border)]">
+              <div class="space-y-1.5">
+                <p class="text-xs font-medium text-[var(--muted-foreground)]">Fallback reading pace (used for single-word taps &amp; device voice)</p>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  ${Object.values(VOICE_STYLES).map(vs => `
+                    <button
+                      data-voice-style="${vs.id}"
+                      aria-pressed="${state.prefs.voiceStyle === vs.id ? 'true' : 'false'}"
+                      class="tap-target text-left rounded-xl p-3 border calm-transition ${state.prefs.voiceStyle === vs.id ? 'border-[var(--primary)] ring-1 ring-[var(--primary)] bg-[var(--background)]' : 'border-[var(--border)] bg-[var(--background)] opacity-80'}"
+                    >
+                      <span class="block text-xs font-semibold text-[var(--foreground)]">${escapeHtml(vs.label)}</span>
+                      <span class="block text-xs text-[var(--muted-foreground)] leading-snug mt-0.5">${escapeHtml(vs.desc)}</span>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="space-y-1.5">
+                <label for="optVoiceSelect" class="block text-xs font-medium text-[var(--muted-foreground)]">Fallback device voice (natural voices ranked first)</label>
+                <select id="optVoiceSelect" class="w-full rounded-xl px-3 py-2.5 text-sm bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]">
+                  <option value="">Auto-pick best natural voice (${escapeHtml(pickBestVoice()?.name || 'Device default')})</option>
+                  ${getRankedEnglishVoices().map(v => `
+                    <option value="${escapeHtml(v.voiceURI)}" ${state.prefs.voiceURI === v.voiceURI ? 'selected' : ''}>
+                      ${escapeHtml(v.name)} (${escapeHtml(v.lang)})
+                    </option>
+                  `).join('')}
+                </select>
+              </div>
+            </div>
+          </section>
+        ` : `
+          <!-- Eye Comfort Check-In Log -->
+          <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="space-y-0.5">
+                <h2 class="text-sm font-semibold text-[var(--foreground)]">Session &amp; Eye-Comfort Log</h2>
+                <p class="text-xs text-[var(--muted-foreground)]">Helpful to bring to visual therapy or optometry check-ins.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span class="px-2.5 py-1 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">Good: ${goodCount}</span>
+                <span class="px-2.5 py-1 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">Tired: ${tiredCount}</span>
+                <span class="px-2.5 py-1 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">Strain: ${strainCount}</span>
+              </div>
+            </div>
+
+            ${state.logs.length > 0 ? `
+              <div class="flex flex-wrap items-center gap-2">
+                <button id="copyLogsBtn" class="tap-target px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)]">
+                  Copy summary
+                </button>
+                <button id="exportCsvBtn" class="tap-target px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] hover:border-[var(--primary)]">
+                  Export CSV
+                </button>
+                <button id="clearLogsBtn" class="tap-target ml-auto px-3 py-2 rounded-xl text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] underline underline-offset-4">
+                  Clear log
+                </button>
+              </div>
+            ` : ''}
+
+            ${state.logs.length === 0 ? `
+              <p class="text-sm text-[var(--muted-foreground)] py-3">No sessions logged yet. Finish an episode or tap “Rest my eyes” to record one.</p>
+            ` : `
+              <div class="divide-y divide-[var(--border)] border-t border-[var(--border)]">
+                ${state.logs.map(entry => `
+                  <div class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-sm">
+                    <div class="min-w-0">
+                      <p class="font-medium text-[var(--foreground)]">${escapeHtml(entry.storyTitle)} <span class="text-xs font-normal text-[var(--muted-foreground)]">· ${entry.cardsRead} cards · ${escapeHtml(entry.outcome)}</span></p>
+                      <p class="text-xs text-[var(--muted-foreground)]">${escapeHtml(entry.date)} · ${escapeHtml(entry.presetLabel)}</p>
+                    </div>
+                    <span class="self-start sm:self-auto px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] shrink-0">
+                      ${escapeHtml(comfortLabel[entry.comfort] || entry.comfort)}
+                    </span>
+                  </div>
                 `).join('')}
-              </select>
-            </div>
-          </div>
-        </section>
+              </div>
+            `}
+          </section>
 
-        <!-- Visual Therapist Notes -->
-        <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 space-y-2.5">
-          <label for="therapistNotes" class="block text-sm font-semibold text-[var(--foreground)]">Visual therapy reminders (saved locally)</label>
-          <textarea
-            id="therapistNotes"
-            rows="3"
-            placeholder="Jot down tips from your optometrist or visual therapist..."
-            class="w-full rounded-xl p-3 text-sm bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]"
-          >${escapeHtml(state.therapistNotes)}</textarea>
-          <div class="flex items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
-            <span>Note: SteadyRead is a calm reading aid, not a medical or therapy tool.</span>
-            <button id="clearLogsBtn" class="underline hover:text-[var(--foreground)]">Clear log</button>
-          </div>
-        </section>
+          <!-- Visual Therapist Notes & Privacy Note -->
+          <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 space-y-3">
+            <label for="therapistNotes" class="block text-sm font-semibold text-[var(--foreground)]">Visual therapy reminders <span class="text-xs font-normal text-[var(--muted-foreground)]">(${escapeHtml(syncStatusText)})</span></label>
+            <textarea
+              id="therapistNotes"
+              rows="3"
+              placeholder="Jot down tips from your optometrist or visual therapist..."
+              class="w-full rounded-xl p-3 text-sm bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]"
+            >${escapeHtml(state.therapistNotes)}</textarea>
+            <div class="space-y-1 text-xs text-[var(--muted-foreground)]">
+              <p><strong>Privacy:</strong> Optional Google Sign-In only stores your comfort settings, bookmark, badges, notes, and reading check-ins under your account—no ads, tracking, or sharing.</p>
+              <p>Note: SteadyRead is a calm reading aid, not a medical or therapy tool.</p>
+            </div>
+          </section>
+        `}
       `;
 
       document.getElementById('parentBackBtn').addEventListener('click', () => {
@@ -2493,17 +2587,17 @@
         render();
       });
 
-      document.querySelectorAll('[data-voice-source]').forEach(btn => {
+      document.querySelectorAll('[data-parent-tab]').forEach(btn => {
         btn.addEventListener('click', () => {
-          state.prefs.voiceSource = btn.dataset.voiceSource;
-          saveState();
+          stopRecordingIfActive();
+          parentTab = btn.dataset.parentTab;
           render();
         });
       });
 
-      document.querySelectorAll('[data-studio-persona]').forEach(btn => {
+      document.querySelectorAll('[data-voice-source]').forEach(btn => {
         btn.addEventListener('click', () => {
-          state.prefs.studioPersona = btn.dataset.studioPersona;
+          state.prefs.voiceSource = btn.dataset.voiceSource;
           saveState();
           render();
         });
@@ -2531,13 +2625,19 @@
         render();
       });
 
+      document.getElementById('studioNextCardBtn')?.addEventListener('click', (e) => {
+        stopRecordingIfActive();
+        studioState.nodeId = e.currentTarget.dataset.nextNode;
+        render();
+      });
+
       document.getElementById('studioRecordBtn')?.addEventListener('click', async () => {
         if (studioState.isRecording) {
           stopRecordingIfActive();
           return;
         }
         if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-          showToast('Mic recording isn’t available in this preview — try Upload audio file instead.');
+          showToast('Mic recording isn’t available in this preview — try Upload audio instead.');
           return;
         }
         try {
@@ -2619,6 +2719,7 @@
       });
 
       document.getElementById('studioDeleteBtn')?.addEventListener('click', async () => {
+        if (!confirm('Delete the saved audio clip for this card?')) return;
         stopSpeech();
         const key = getClipKey(studioState.storyId, studioState.nodeId);
         await deleteAudioClip(key);
@@ -2626,12 +2727,12 @@
         render();
       });
 
-      document.getElementById('optVoiceSelect').addEventListener('change', (e) => {
+      document.getElementById('optVoiceSelect')?.addEventListener('change', (e) => {
         state.prefs.voiceURI = e.target.value;
         saveState();
       });
 
-      document.getElementById('testVoiceBtn').addEventListener('click', () => {
+      document.getElementById('testVoiceBtn')?.addEventListener('click', () => {
         speakCardSentences([
           'Four seconds left on the scoreboard.',
           'You take a calm breath, spot your teammate wide open, and make the winning pass.'
@@ -2649,6 +2750,22 @@
       document.querySelectorAll('[data-font]').forEach(btn => {
         btn.addEventListener('click', () => {
           state.prefs.font = btn.dataset.font;
+          saveState();
+          render();
+        });
+      });
+
+      document.querySelectorAll('[data-guide-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.localPrefs.guideMode = btn.dataset.guideMode;
+          saveState();
+          render();
+        });
+      });
+
+      document.querySelectorAll('[data-highlight-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.localPrefs.highlightMode = btn.dataset.highlightMode;
           saveState();
           render();
         });
@@ -2675,51 +2792,107 @@
       };
 
       const optFontSize = document.getElementById('optFontSize');
-      optFontSize.addEventListener('input', (e) => {
-        state.prefs.fontSize = Number(e.target.value);
-        updateLivePreviewStyles();
-      });
-      optFontSize.addEventListener('change', () => saveState());
+      if (optFontSize) {
+        optFontSize.addEventListener('input', (e) => {
+          state.prefs.fontSize = Number(e.target.value);
+          updateLivePreviewStyles();
+        });
+        optFontSize.addEventListener('change', () => saveState());
+      }
 
       const optLineHeight = document.getElementById('optLineHeight');
-      optLineHeight.addEventListener('input', (e) => {
-        state.prefs.lineHeight = Number(e.target.value);
-        updateLivePreviewStyles();
-      });
-      optLineHeight.addEventListener('change', () => saveState());
+      if (optLineHeight) {
+        optLineHeight.addEventListener('input', (e) => {
+          state.prefs.lineHeight = Number(e.target.value);
+          updateLivePreviewStyles();
+        });
+        optLineHeight.addEventListener('change', () => saveState());
+      }
 
       const optLetterSpacing = document.getElementById('optLetterSpacing');
-      optLetterSpacing.addEventListener('input', (e) => {
-        state.prefs.letterSpacing = Number(e.target.value);
-        updateLivePreviewStyles();
-      });
-      optLetterSpacing.addEventListener('change', () => saveState());
+      if (optLetterSpacing) {
+        optLetterSpacing.addEventListener('input', (e) => {
+          state.prefs.letterSpacing = Number(e.target.value);
+          updateLivePreviewStyles();
+        });
+        optLetterSpacing.addEventListener('change', () => saveState());
+      }
 
       const optMaxWidth = document.getElementById('optMaxWidth');
-      optMaxWidth.addEventListener('input', (e) => {
-        state.prefs.maxWidthCh = Number(e.target.value);
-        updateLivePreviewStyles();
-      });
-      optMaxWidth.addEventListener('change', () => saveState());
+      if (optMaxWidth) {
+        optMaxWidth.addEventListener('input', (e) => {
+          state.prefs.maxWidthCh = Number(e.target.value);
+          updateLivePreviewStyles();
+        });
+        optMaxWidth.addEventListener('change', () => saveState());
+      }
 
-      document.getElementById('optBuddyRead').addEventListener('change', (e) => {
+      const optDimOpacity = document.getElementById('optDimOpacity');
+      if (optDimOpacity) {
+        optDimOpacity.addEventListener('input', (e) => {
+          state.localPrefs.dimOpacity = Number(e.target.value);
+          applyLocalCssVars();
+          const vDim = document.getElementById('valDimOpacity');
+          if (vDim) vDim.textContent = `${Math.round(state.localPrefs.dimOpacity * 100)}%`;
+        });
+        optDimOpacity.addEventListener('change', () => saveState());
+      }
+
+      document.getElementById('optBuddyRead')?.addEventListener('change', (e) => {
         state.prefs.buddyRead = e.target.checked;
         saveState();
         render();
       });
 
-      document.getElementById('optRulerOn').addEventListener('change', (e) => {
+      document.getElementById('optRulerOn')?.addEventListener('change', (e) => {
         state.prefs.rulerOn = e.target.checked;
         saveState();
         render();
       });
 
-      document.getElementById('therapistNotes').addEventListener('input', (e) => {
+      document.getElementById('therapistNotes')?.addEventListener('input', (e) => {
         state.therapistNotes = e.target.value;
         saveState();
       });
 
-      document.getElementById('clearLogsBtn').addEventListener('click', () => {
+      document.getElementById('copyLogsBtn')?.addEventListener('click', async () => {
+        const lines = [
+          `SteadyRead Eye-Comfort Log (${state.logs.length} sessions)`,
+          `Summary: Good ${goodCount}, Tired ${tiredCount}, Strain ${strainCount}`,
+          ''
+        ];
+        for (const e of state.logs) {
+          lines.push(`- ${e.date} | ${e.storyTitle} (${e.cardsRead} cards, ${e.outcome}) | ${comfortLabel[e.comfort] || e.comfort} | ${e.presetLabel}`);
+        }
+        try {
+          await navigator.clipboard.writeText(lines.join('\n'));
+          showToast('Copied reading log summary!');
+        } catch {
+          showToast('Could not copy automatically — try Export CSV.');
+        }
+      });
+
+      document.getElementById('exportCsvBtn')?.addEventListener('click', () => {
+        const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+        const rows = [['Date', 'Story', 'Cards Read', 'Outcome', 'Eye Comfort', 'Preset']];
+        for (const e of state.logs) {
+          rows.push([e.date, e.storyTitle, e.cardsRead, e.outcome, comfortLabel[e.comfort] || e.comfort, e.presetLabel]);
+        }
+        const csv = rows.map(r => r.map(esc).join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'steadyread-comfort-log.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('Exported CSV log!');
+      });
+
+      document.getElementById('clearLogsBtn')?.addEventListener('click', () => {
+        if (!confirm('Clear all saved reading session logs?')) return;
         const idsToDelete = state.logs.map(l => l.id).filter(id => id && !String(id).startsWith('log-'));
         if (pendingLogWrites.length > 0) clearLogsAfterPending = true;
         state.logs = [];
@@ -2866,7 +3039,7 @@
 
           if (Array.isArray(data?.logs)) {
             const merged = [...localLogs, ...data.logs];
-            state.logs = merged.slice(0, 25);
+            state.logs = merged.slice(0, 100);
             for (const entry of localLogs) {
               window.SteadyReadCloud.addLog(user.uid, entry).then((docId) => {
                 if (docId) entry.id = docId;

@@ -116,7 +116,7 @@ window.SteadyReadCloud = {
     const logsPath = `users/${uid}/logs`;
     let logs = [];
     try {
-      const q = query(collection(db, 'users', uid, 'logs'), orderBy('createdAt', 'desc'), limit(25));
+      const q = query(collection(db, 'users', uid, 'logs'), orderBy('createdAt', 'desc'), limit(100));
       const snap = await getDocs(q);
       logs = snap.docs.map((d) => {
         const data = d.data();
