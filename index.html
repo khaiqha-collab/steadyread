@@ -547,17 +547,17 @@
       rounded: {
         id: 'rounded',
         label: 'Clean Rounded',
-        stack: '"Atkinson Hyperlegible", "Nunito", ui-rounded, "Hiragino Maru Gothic ProN", system-ui, -apple-system, sans-serif'
+        stack: "'Atkinson Hyperlegible', 'Nunito', ui-rounded, 'Hiragino Maru Gothic ProN', system-ui, -apple-system, sans-serif"
       },
       sans: {
         id: 'sans',
         label: 'Simple Sans',
-        stack: 'Verdana, "Segoe UI", system-ui, -apple-system, sans-serif'
+        stack: "Verdana, 'Segoe UI', system-ui, -apple-system, sans-serif"
       },
       serif: {
         id: 'serif',
         label: 'Book Serif',
-        stack: 'Georgia, "Iowan Old Style", "Palatino Linotype", serif'
+        stack: "Georgia, 'Iowan Old Style', 'Palatino Linotype', serif"
       }
     };
 
@@ -589,7 +589,7 @@
       therapistNotes: 'Try Warm Cream or Soft Sage with roomy line spacing. Pause right away if words feel bouncy—stopping early is a win.',
       badges: {
         firstStory: false,
-        smartBreak: true,
+        smartBreak: false,
         choiceMaker: false
       }
     };
@@ -677,9 +677,12 @@
     // -------------------------------------------------------------------------
     const AUDIO_DB_NAME = 'steadyread_audio_v1';
     const AUDIO_STORE = 'clips';
+    const MAX_UPLOAD_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB
+    let audioDbPromise = null;
 
     function openAudioDb() {
-      return new Promise((resolve, reject) => {
+      if (audioDbPromise) return audioDbPromise;
+      audioDbPromise = new Promise((resolve, reject) => {
         if (!('indexedDB' in window)) {
           reject(new Error('IndexedDB unavailable'));
           return;
@@ -691,9 +694,23 @@
             db.createObjectStore(AUDIO_STORE, { keyPath: 'key' });
           }
         };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          db.onversionchange = () => {
+            db.close();
+            audioDbPromise = null;
+          };
+          db.onclose = () => {
+            audioDbPromise = null;
+          };
+          resolve(db);
+        };
+        req.onerror = () => {
+          audioDbPromise = null;
+          reject(req.error);
+        };
       });
+      return audioDbPromise;
     }
 
     async function refreshAudioClipIndex() {
@@ -820,6 +837,8 @@
 
     let cloudUser = null;
     let cloudSaveTimer = null;
+    let pendingLogWrites = [];
+    let clearLogsAfterPending = false;
 
     function saveState() {
       try {
@@ -1563,6 +1582,30 @@
           );
         };
 
+        let fallbackStarted = false;
+        const playDeviceFallback = () => {
+          if (fallbackStarted) return;
+          fallbackStarted = true;
+          const tintNow = TINT_THEMES[state.prefs.tint] || TINT_THEMES.cream;
+          speakCardSentences(
+            node.sentences,
+            (activeIdx) => {
+              session.focusedIdx = activeIdx;
+              document.querySelectorAll('[data-sentence-idx]').forEach(el => {
+                const i = Number(el.dataset.sentenceIdx);
+                if (i === activeIdx) {
+                  el.classList.add('is-focused');
+                  if (state.prefs.rulerOn) el.style.background = tintNow.focusBg;
+                } else {
+                  el.classList.remove('is-focused');
+                  el.style.background = '';
+                }
+              });
+            },
+            resetBtn
+          );
+        };
+
         // 1. Custom recording / uploaded clip in IndexedDB
         if (state.prefs.voiceSource !== 'device' && clipMeta) {
           const shouldPlayClip = (state.prefs.voiceSource === 'parent-first') || clipMeta.kind === 'studio';
@@ -1570,7 +1613,10 @@
             const played = await playStoredClip(
               clipKey,
               resetBtn,
-              () => {},
+              () => {
+                showToast('Saved clip could not play — using device voice.');
+                playDeviceFallback();
+              },
               (t, d) => onAudioProgress(t, d, false)
             );
             if (played) return;
@@ -1584,7 +1630,8 @@
             mp3Url,
             resetBtn,
             () => {
-              showToast(`Studio MP3 not found — using device voice.`);
+              showToast('Studio MP3 unavailable — using device voice.');
+              playDeviceFallback();
             },
             (t, d) => onAudioProgress(t, d, true)
           );
@@ -1592,24 +1639,7 @@
         }
 
         // 3. Fallback: sentence-synced device voice
-        const tintNow = TINT_THEMES[state.prefs.tint] || TINT_THEMES.cream;
-        speakCardSentences(
-          node.sentences,
-          (activeIdx) => {
-            session.focusedIdx = activeIdx;
-            document.querySelectorAll('[data-sentence-idx]').forEach(el => {
-              const i = Number(el.dataset.sentenceIdx);
-              if (i === activeIdx) {
-                el.classList.add('is-focused');
-                if (state.prefs.rulerOn) el.style.background = tintNow.focusBg;
-              } else {
-                el.classList.remove('is-focused');
-                el.style.background = '';
-              }
-            });
-          },
-          resetBtn
-        );
+        playDeviceFallback();
       });
 
       document.getElementById('restEyesBtn').addEventListener('click', () => {
@@ -1782,14 +1812,24 @@
           state.activeSession = null;
           saveState();
           if (cloudUser && window.SteadyReadCloud?.ready) {
-            window.SteadyReadCloud.addLog(cloudUser.uid, newEntry).then((docId) => {
-              if (docId) newEntry.id = docId;
+            const p = window.SteadyReadCloud.addLog(cloudUser.uid, newEntry).then((docId) => {
+              if (docId) {
+                newEntry.id = docId;
+                if (clearLogsAfterPending) {
+                  window.SteadyReadCloud.clearLogs(cloudUser.uid, [docId]).catch(() => {});
+                }
+              }
             }).catch(() => {
               showToast('Log saved locally; cloud sync failed.');
             });
+            pendingLogWrites.push(p);
+            p.finally(() => {
+              pendingLogWrites = pendingLogWrites.filter(x => x !== p);
+              if (pendingLogWrites.length === 0) clearLogsAfterPending = false;
+            });
           }
           state.view = 'library';
-          showToast('Saved to Settings &amp; Log. Go rest your eyes!');
+          showToast('Saved to Settings & Log. Go rest your eyes!');
           render();
         });
       });
@@ -1873,7 +1913,7 @@
               <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
                 <span class="flex justify-between">
                   <span>Text size</span>
-                  <span class="font-mono text-[var(--foreground)]">${state.prefs.fontSize}px</span>
+                  <span id="valFontSize" class="font-mono text-[var(--foreground)]">${state.prefs.fontSize}px</span>
                 </span>
                 <input id="optFontSize" type="range" min="18" max="28" step="1" value="${state.prefs.fontSize}" class="w-full" />
               </label>
@@ -1881,7 +1921,7 @@
               <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
                 <span class="flex justify-between">
                   <span>Line spacing</span>
-                  <span class="font-mono text-[var(--foreground)]">${state.prefs.lineHeight.toFixed(1)}×</span>
+                  <span id="valLineHeight" class="font-mono text-[var(--foreground)]">${state.prefs.lineHeight.toFixed(1)}×</span>
                 </span>
                 <input id="optLineHeight" type="range" min="1.5" max="2.5" step="0.1" value="${state.prefs.lineHeight}" class="w-full" />
               </label>
@@ -1889,7 +1929,7 @@
               <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
                 <span class="flex justify-between">
                   <span>Letter spacing</span>
-                  <span class="font-mono text-[var(--foreground)]">${state.prefs.letterSpacing.toFixed(2)}em</span>
+                  <span id="valLetterSpacing" class="font-mono text-[var(--foreground)]">${state.prefs.letterSpacing.toFixed(2)}em</span>
                 </span>
                 <input id="optLetterSpacing" type="range" min="0" max="0.1" step="0.01" value="${state.prefs.letterSpacing}" class="w-full" />
               </label>
@@ -1897,7 +1937,7 @@
               <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
                 <span class="flex justify-between">
                   <span>Line width</span>
-                  <span class="font-mono text-[var(--foreground)]">${state.prefs.maxWidthCh} ch</span>
+                  <span id="valMaxWidth" class="font-mono text-[var(--foreground)]">${state.prefs.maxWidthCh} ch</span>
                 </span>
                 <input id="optMaxWidth" type="range" min="36" max="70" step="2" value="${state.prefs.maxWidthCh}" class="w-full" />
               </label>
@@ -1925,6 +1965,7 @@
 
             <div class="rounded-2xl p-5 border calm-transition flex-1 flex items-center" style="background:${tint.bg}; border-color:${tint.border};">
               <p
+                id="livePreviewText"
                 class="reading-card-text mx-auto"
                 style="
                   font-family:${font.stack};
@@ -1941,7 +1982,7 @@
             </div>
 
             <p class="text-xs text-[var(--muted-foreground)]">
-              Active preset: <span class="font-medium text-[var(--foreground)]">${escapeHtml(getPresetSummary())}</span>
+              Active preset: <span id="activePresetSummary" class="font-medium text-[var(--foreground)]">${escapeHtml(getPresetSummary())}</span>
             </p>
           </div>
         </section>
@@ -2264,6 +2305,11 @@
       document.getElementById('studioUploadInput')?.addEventListener('change', async (e) => {
         const file = e.target.files?.[0];
         if (!file) return;
+        if (file.size > MAX_UPLOAD_AUDIO_BYTES) {
+          e.target.value = '';
+          showToast('Audio file is too large (max 10 MB). Try a compressed MP3.');
+          return;
+        }
         const targetKey = getClipKey(studioState.storyId, studioState.nodeId);
         try {
           await saveAudioClip(targetKey, file, 'studio', file.name || 'Studio narration');
@@ -2316,29 +2362,53 @@
         });
       });
 
-      document.getElementById('optFontSize').addEventListener('input', (e) => {
+      const updateLivePreviewStyles = () => {
+        const previewEl = document.getElementById('livePreviewText');
+        if (previewEl) {
+          previewEl.style.fontSize = `${state.prefs.fontSize}px`;
+          previewEl.style.lineHeight = String(state.prefs.lineHeight);
+          previewEl.style.letterSpacing = `${state.prefs.letterSpacing}em`;
+          previewEl.style.maxWidth = `${state.prefs.maxWidthCh}ch`;
+        }
+        const vFontSize = document.getElementById('valFontSize');
+        if (vFontSize) vFontSize.textContent = `${state.prefs.fontSize}px`;
+        const vLineHeight = document.getElementById('valLineHeight');
+        if (vLineHeight) vLineHeight.textContent = `${state.prefs.lineHeight.toFixed(1)}×`;
+        const vLetterSpacing = document.getElementById('valLetterSpacing');
+        if (vLetterSpacing) vLetterSpacing.textContent = `${state.prefs.letterSpacing.toFixed(2)}em`;
+        const vMaxWidth = document.getElementById('valMaxWidth');
+        if (vMaxWidth) vMaxWidth.textContent = `${state.prefs.maxWidthCh} ch`;
+        const summaryEl = document.getElementById('activePresetSummary');
+        if (summaryEl) summaryEl.textContent = getPresetSummary();
+      };
+
+      const optFontSize = document.getElementById('optFontSize');
+      optFontSize.addEventListener('input', (e) => {
         state.prefs.fontSize = Number(e.target.value);
-        saveState();
-        render();
+        updateLivePreviewStyles();
       });
+      optFontSize.addEventListener('change', () => saveState());
 
-      document.getElementById('optLineHeight').addEventListener('input', (e) => {
+      const optLineHeight = document.getElementById('optLineHeight');
+      optLineHeight.addEventListener('input', (e) => {
         state.prefs.lineHeight = Number(e.target.value);
-        saveState();
-        render();
+        updateLivePreviewStyles();
       });
+      optLineHeight.addEventListener('change', () => saveState());
 
-      document.getElementById('optLetterSpacing').addEventListener('input', (e) => {
+      const optLetterSpacing = document.getElementById('optLetterSpacing');
+      optLetterSpacing.addEventListener('input', (e) => {
         state.prefs.letterSpacing = Number(e.target.value);
-        saveState();
-        render();
+        updateLivePreviewStyles();
       });
+      optLetterSpacing.addEventListener('change', () => saveState());
 
-      document.getElementById('optMaxWidth').addEventListener('input', (e) => {
+      const optMaxWidth = document.getElementById('optMaxWidth');
+      optMaxWidth.addEventListener('input', (e) => {
         state.prefs.maxWidthCh = Number(e.target.value);
-        saveState();
-        render();
+        updateLivePreviewStyles();
       });
+      optMaxWidth.addEventListener('change', () => saveState());
 
       document.getElementById('optBuddyRead').addEventListener('change', (e) => {
         state.prefs.buddyRead = e.target.checked;
@@ -2359,6 +2429,7 @@
 
       document.getElementById('clearLogsBtn').addEventListener('click', () => {
         const idsToDelete = state.logs.map(l => l.id).filter(id => id && !String(id).startsWith('log-'));
+        if (pendingLogWrites.length > 0) clearLogsAfterPending = true;
         state.logs = [];
         saveState();
         if (cloudUser && window.SteadyReadCloud?.ready && idsToDelete.length > 0) {
@@ -2386,6 +2457,7 @@
     }
 
     document.getElementById('brandBtn').addEventListener('click', () => {
+      stopRecordingIfActive();
       stopSpeech();
       state.view = 'library';
       render();
@@ -2472,10 +2544,22 @@
         if (!user) return;
         try {
           const data = await window.SteadyReadCloud.loadUserData(user.uid);
+          const localLogs = Array.isArray(state.logs)
+            ? state.logs.filter(l => String(l.id || '').startsWith('log-'))
+            : [];
+          const localBadges = { ...state.badges };
+          const localBookmark = state.bookmark;
+
           if (data?.profile) {
             if (data.profile.prefs) state.prefs = { ...defaultState.prefs, ...data.profile.prefs };
-            if ('bookmark' in data.profile) state.bookmark = data.profile.bookmark || null;
-            if (data.profile.badges) state.badges = { ...defaultState.badges, ...data.profile.badges };
+            state.bookmark = data.profile.bookmark || localBookmark || null;
+            if (data.profile.badges) {
+              state.badges = {
+                firstStory: Boolean(localBadges.firstStory || data.profile.badges.firstStory),
+                smartBreak: Boolean(localBadges.smartBreak || data.profile.badges.smartBreak),
+                choiceMaker: Boolean(localBadges.choiceMaker || data.profile.badges.choiceMaker)
+              };
+            }
             if (typeof data.profile.therapistNotes === 'string') state.therapistNotes = data.profile.therapistNotes;
           } else {
             await window.SteadyReadCloud.saveProfile(user.uid, {
@@ -2486,10 +2570,18 @@
               therapistNotes: state.therapistNotes
             });
           }
+
           if (Array.isArray(data?.logs)) {
-            state.logs = data.logs;
+            const merged = [...localLogs, ...data.logs];
+            state.logs = merged.slice(0, 25);
+            for (const entry of localLogs) {
+              window.SteadyReadCloud.addLog(user.uid, entry).then((docId) => {
+                if (docId) entry.id = docId;
+              }).catch(() => {});
+            }
           }
-          showToast('Synced with your account!');
+          saveState();
+          showToast(localLogs.length > 0 ? 'Synced and kept your local logs!' : 'Synced with your account!');
           render();
         } catch {
           showToast('Signed in, but could not load cloud data.');

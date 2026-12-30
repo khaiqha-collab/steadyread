@@ -10,9 +10,10 @@ import time
 import urllib.error
 import urllib.request
 
-HTML_SRC = "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/438659b3-c16d-45e6-9877-f5276fbc412e/driftless_reader.html"
-ART_DIR = "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/438659b3-c16d-45e6-9877-f5276fbc412e"
-OUT_DIR = "/home/antigravity/driftless/audio"
+REPO_DIR = os.path.dirname(os.path.abspath(__file__))
+HTML_SRC = os.path.join(REPO_DIR, "index.html")
+ART_DIR = os.environ.get("STEADYREAD_SAMPLE_DIR", REPO_DIR)
+OUT_DIR = os.path.join(REPO_DIR, "audio")
 TTS_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
 
 VOICE_CAST = {

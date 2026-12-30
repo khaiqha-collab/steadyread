@@ -38,7 +38,14 @@ function isAllowedPath(urlPath) {
 
 const server = http.createServer((req, res) => {
   const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-  const cleanPath = decodeURIComponent(reqUrl.pathname);
+  let cleanPath;
+  try {
+    cleanPath = decodeURIComponent(reqUrl.pathname);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain' });
+    res.end('Bad Request');
+    return;
+  }
 
   if (cleanPath === '/healthz') {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
@@ -79,10 +86,28 @@ const server = http.createServer((req, res) => {
       headers['Cache-Control'] = 'public, max-age=86400';
       const range = req.headers.range;
       if (range) {
-        const match = /bytes=(\d*)-(\d*)/.exec(range);
-        const start = match && match[1] ? Number(match[1]) : 0;
-        const end = match && match[2] ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
-        if (start >= stat.size || start > end) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+        let start;
+        let end;
+        if (!match || (match[1] === '' && match[2] === '')) {
+          res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+          res.end();
+          return;
+        }
+        if (match[1] === '') {
+          const suffix = Number(match[2]);
+          if (!Number.isFinite(suffix) || suffix <= 0) {
+            res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+            res.end();
+            return;
+          }
+          start = Math.max(0, stat.size - suffix);
+          end = stat.size - 1;
+        } else {
+          start = Number(match[1]);
+          end = match[2] !== '' ? Math.min(Number(match[2]), stat.size - 1) : stat.size - 1;
+        }
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start >= stat.size || start > end) {
           res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
           res.end();
           return;
@@ -90,6 +115,10 @@ const server = http.createServer((req, res) => {
         headers['Content-Range'] = `bytes ${start}-${end}/${stat.size}`;
         headers['Content-Length'] = end - start + 1;
         res.writeHead(206, headers);
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
         fs.createReadStream(filePath, { start, end }).pipe(res);
         return;
       }
