@@ -1,0 +1,172 @@
+rules_version = '2';
+
+// Assumed Data Model:
+//   Collection /users/{userId}
+//     uid: string (required, immutable, == userId == request.auth.uid, size <= 128)
+//     displayName: string (optional, size <= 100)
+//     prefs: map (required, keys <= 16, validated field types & bounds)
+//     bookmark: map or null (required or omitted; if map, validated fields & bounds)
+//     badges: map (required, keys: firstStory, smartBreak, choiceMaker bools)
+//     therapistNotes: string (required, size <= 4000)
+//     updatedAt: timestamp (required)
+//   Subcollection /users/{userId}/logs/{logId}
+//     ownerId: string (required, immutable, == userId == request.auth.uid, size <= 128)
+//     storyId: string (required, size <= 80)
+//     storyTitle: string (required, size <= 120)
+//     cardsRead: int/number (required, 1..500)
+//     outcome: string (required, size <= 60)
+//     comfort: string (required, in ['good', 'tired', 'strain'])
+//     presetLabel: string (required, size <= 160)
+//     dateLabel: string (required, size <= 80)
+//     createdAt: timestamp (required, immutable)
+//
+// Access Matrix:
+//   /users/{userId}
+//     get, list, delete: owner only (request.auth.uid == userId)
+//     create: owner only, uid == userId, valid UserProfile schema
+//     update: owner only, uid unchanged, valid UserProfile schema
+//   /users/{userId}/logs/{logId}
+//     get, list, delete: owner only (request.auth.uid == userId)
+//     create: owner only, ownerId == userId, valid ReadingLog schema
+//     update: owner only, ownerId & createdAt unchanged, valid ReadingLog schema
+//   All other paths: denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidPrefs(prefs) {
+      return prefs is map
+        && prefs.keys().hasOnly([
+          'tint', 'font', 'fontSize', 'lineHeight', 'letterSpacing',
+          'maxWidthCh', 'rulerOn', 'buddyRead', 'voiceURI', 'voiceStyle',
+          'voiceSource', 'studioPersona'
+        ])
+        && prefs.get('tint', 'cream') in ['cream', 'sage', 'mist', 'peach', 'charcoal']
+        && prefs.get('font', 'rounded') in ['rounded', 'sans', 'serif']
+        && prefs.get('fontSize', 21) is number
+        && prefs.get('fontSize', 21) >= 16
+        && prefs.get('fontSize', 21) <= 32
+        && prefs.get('lineHeight', 2.0) is number
+        && prefs.get('lineHeight', 2.0) >= 1.2
+        && prefs.get('lineHeight', 2.0) <= 3.0
+        && prefs.get('letterSpacing', 0.03) is number
+        && prefs.get('letterSpacing', 0.03) >= 0
+        && prefs.get('letterSpacing', 0.03) <= 0.2
+        && prefs.get('maxWidthCh', 54) is number
+        && prefs.get('maxWidthCh', 54) >= 30
+        && prefs.get('maxWidthCh', 54) <= 90
+        && prefs.get('rulerOn', true) is bool
+        && prefs.get('buddyRead', true) is bool
+        && prefs.get('voiceURI', '') is string
+        && prefs.get('voiceURI', '').size() <= 300
+        && prefs.get('voiceStyle', 'warm') in ['slow', 'warm', 'steady']
+        && prefs.get('voiceSource', 'parent-first') in ['parent-first', 'studio', 'device']
+        && prefs.get('studioPersona', 'coach-sam') in ['coach-sam', 'story-maya', 'sibling-leo'];
+    }
+
+    function isValidBadges(badges) {
+      return badges is map
+        && badges.keys().hasOnly(['firstStory', 'smartBreak', 'choiceMaker'])
+        && badges.get('firstStory', false) is bool
+        && badges.get('smartBreak', false) is bool
+        && badges.get('choiceMaker', false) is bool;
+    }
+
+    function isValidBookmark(bm) {
+      return bm == null
+        || (bm is map
+          && bm.keys().hasOnly(['storyId', 'nodeId', 'history', 'cardsRead'])
+          && bm.get('storyId', '') is string
+          && bm.get('storyId', '').size() <= 80
+          && bm.get('nodeId', '') is string
+          && bm.get('nodeId', '').size() <= 80
+          && bm.get('history', []) is list
+          && bm.get('history', []).size() <= 100
+          && bm.get('cardsRead', 1) is number
+          && bm.get('cardsRead', 1) >= 1
+          && bm.get('cardsRead', 1) <= 500);
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'prefs', 'badges', 'therapistNotes', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'prefs', 'bookmark', 'badges', 'therapistNotes', 'updatedAt'])
+        && data.uid is string
+        && data.uid.size() > 0
+        && data.uid.size() <= 128
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 100))
+        && isValidPrefs(data.prefs)
+        && (!('bookmark' in data) || isValidBookmark(data.bookmark))
+        && isValidBadges(data.badges)
+        && data.therapistNotes is string
+        && data.therapistNotes.size() <= 4000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReadingLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'storyId', 'storyTitle', 'cardsRead',
+          'outcome', 'comfort', 'presetLabel', 'dateLabel', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'storyId', 'storyTitle', 'cardsRead',
+          'outcome', 'comfort', 'presetLabel', 'dateLabel', 'createdAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() > 0
+        && data.ownerId.size() <= 128
+        && data.storyId is string
+        && data.storyId.size() > 0
+        && data.storyId.size() <= 80
+        && data.storyTitle is string
+        && data.storyTitle.size() > 0
+        && data.storyTitle.size() <= 120
+        && data.cardsRead is number
+        && data.cardsRead >= 1
+        && data.cardsRead <= 500
+        && data.outcome is string
+        && data.outcome.size() > 0
+        && data.outcome.size() <= 60
+        && data.comfort in ['good', 'tired', 'strain']
+        && data.presetLabel is string
+        && data.presetLabel.size() <= 160
+        && data.dateLabel is string
+        && data.dateLabel.size() <= 80
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get, list, delete: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && isValidUserProfile(request.resource.data);
+      allow update: if isOwner(userId)
+        && isValidUserProfile(request.resource.data)
+        && areImmutableFieldsUnchanged(['uid']);
+
+      match /logs/{logId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && request.resource.data.ownerId == userId
+          && isValidReadingLog(request.resource.data);
+        allow update: if isOwner(userId)
+          && isValidReadingLog(request.resource.data)
+          && areImmutableFieldsUnchanged(['ownerId', 'createdAt']);
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

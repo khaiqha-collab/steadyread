@@ -1,0 +1,12 @@
+{
+  "name": "steadyread",
+  "version": "1.0.0",
+  "description": "SteadyRead — calm, visual-comfort-friendly interactive reading web app with custom story voices and multi-user Firestore sync.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,0 +1,2367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SteadyRead — Calm Story Reader</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="theme-color" content="#4D8076" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="SteadyRead" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --background: #F4F1EA;
+      --card: #FFFFFF;
+      --border: #E0D9CC;
+      --foreground: #262421;
+      --muted-foreground: #666057;
+      --primary: #4D8076;
+      --primary-foreground: #FFFFFF;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #1C1F24;
+        --card: #252930;
+        --border: #363C46;
+        --foreground: #ECE9E2;
+        --muted-foreground: #A6A197;
+        --primary: #6DA398;
+        --primary-foreground: #141918;
+      }
+    }
+    body {
+      font-family: "Atkinson Hyperlegible", ui-rounded, system-ui, -apple-system, sans-serif;
+    }
+    /* Smooth, calm transitions only — no bouncy or distracting animations */
+    .calm-transition {
+      transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, opacity 180ms ease;
+    }
+
+    .reading-card-text {
+      text-wrap: pretty;
+      word-spacing: 0.06em;
+    }
+
+    .sentence-span {
+      display: inline;
+      border-radius: 6px;
+      padding: 2px 4px;
+      margin: -2px -4px;
+      cursor: pointer;
+      transition: background-color 160ms ease, opacity 160ms ease;
+    }
+
+    .ruler-active .sentence-span:not(.is-focused) {
+      opacity: 0.32;
+    }
+
+    .ruler-active .sentence-span.is-focused {
+      opacity: 1;
+    }
+
+    .word-chip {
+      border-radius: 4px;
+      cursor: pointer;
+      padding: 0 1px;
+    }
+    .word-chip:hover {
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    /* Custom subtle range styling */
+    input[type="range"] {
+      accent-color: var(--primary);
+    }
+
+    /* Keep tap targets comfortable on phones & tablets */
+    .tap-target {
+      min-height: 44px;
+    }
+  </style>
+  <script type="module" src="./firebase-sync.js"></script>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div id="app" class="max-w-4xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-5">
+    <!-- Top Navigation Bar -->
+    <header class="flex flex-wrap items-center justify-between gap-2 sm:gap-3 pb-3 border-b border-[var(--border)]">
+      <button id="brandBtn" class="flex items-center gap-2.5 text-left tap-target focus:outline-none">
+        <span class="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] text-base font-bold shrink-0">S</span>
+        <span class="min-w-0">
+          <span class="block text-base font-semibold tracking-tight leading-tight text-[var(--foreground)]">SteadyRead</span>
+          <span class="block text-xs text-[var(--muted-foreground)] leading-tight">Calm story reader</span>
+        </span>
+      </button>
+
+      <nav class="flex items-center gap-2">
+        <button id="navLibrary" class="tap-target px-3 py-1.5 rounded-lg text-sm font-medium calm-transition border border-transparent">
+          Stories
+        </button>
+        <button id="navParent" class="tap-target px-3 py-1.5 rounded-lg text-sm font-medium calm-transition border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]">
+          Settings &amp; Log
+        </button>
+        <button id="authBtn" class="tap-target px-3 py-1.5 rounded-lg text-xs font-medium calm-transition border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]">
+          Sign in
+        </button>
+      </nav>
+    </header>
+    <div id="authNotice" class="hidden rounded-xl px-4 py-2.5 bg-[var(--card)] border border-[var(--border)] text-xs text-[var(--muted-foreground)] flex flex-wrap items-center justify-between gap-2"></div>
+
+    <!-- Main Dynamic View -->
+    <main id="viewContainer" class="space-y-5 min-w-0"></main>
+
+    <!-- Lightweight Toast -->
+    <div id="toast" class="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2.5 rounded-xl bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] text-sm shadow-lg max-w-[90vw] text-center"></div>
+  </div>
+
+  <script>
+    // -------------------------------------------------------------------------
+    // Story Library (short, engaging, preteen-friendly interactive episodes)
+    // -------------------------------------------------------------------------
+    const STORIES = [
+      {
+        id: 'attic-signal',
+        title: 'The Attic Signal',
+        genre: 'Mystery',
+        readTime: '~3 min',
+        summary: 'Every Tuesday at 8:03 PM, the old greenhouse across the yard blinks a strange light. Tonight you finally decode it.',
+        accentTint: '#5B7C99',
+        icon: 'flashlight',
+        startNode: 'a1',
+        nodes: {
+          a1: {
+            turn: 'kid',
+            sentences: [
+              'Every Tuesday night at 8:03, the glass greenhouse behind your neighbor’s garage blinks three times.',
+              'Short, short, long.',
+              'You’ve noticed it from your kitchen window for three weeks straight.'
+            ],
+            next: 'a2'
+          },
+          a2: {
+            turn: 'parent',
+            sentences: [
+              'Your neighbor, Mr. Sato, is eighty-two and mostly grows tomatoes and stubborn weeds.',
+              'He definitely doesn’t seem like a secret spy.',
+              'Still, nobody blinks a lantern at 8:03 PM by accident.'
+            ],
+            next: 'a3'
+          },
+          a3: {
+            turn: 'kid',
+            sentences: [
+              'Tonight, the fog is thin and the light blinks again.',
+              'Short, short, long. Pause. Short, short, long.',
+              'Your flashlight is sitting right by the back door.'
+            ],
+            choicePrompt: 'What do you do?',
+            choices: [
+              { label: 'Blink your flashlight back from the window', target: 'a4_window' },
+              { label: 'Grab your jacket and peek over the fence', target: 'a4_fence' }
+            ]
+          },
+          a4_window: {
+            turn: 'kid',
+            sentences: [
+              'You press the button: click-click, hold.',
+              'For ten seconds, nothing happens.',
+              'Then the greenhouse light flips on steady—and someone waves a watering can like a flag.'
+            ],
+            next: 'a5_end'
+          },
+          a4_fence: {
+            turn: 'kid',
+            sentences: [
+              'The grass is damp as you tiptoe to the wooden fence.',
+              'Through the foggy glass, you see a tiny flashlight clamped to a tripod and a sleepy orange cat staring at it.',
+              'The cat is definitely not the mastermind. Maybe.'
+            ],
+            next: 'a5_end'
+          },
+          a5_end: {
+            turn: 'parent',
+            sentences: [
+              'Mr. Sato steps out wearing plaid pajamas and laughing quietly.',
+              'Turns out he used to run a radio tower with his sister across town, and they still signal each other every Tuesday before bed.',
+              'He hands you a spare flashlight and says, "Next week, it’s your turn to send the reply."'
+            ],
+            ending: 'Case Solved: The Tuesday Signal',
+            endingNote: 'You found the secret behind the greenhouse light—and got invited to join the signal club.'
+          }
+        }
+      },
+      {
+        id: 'snack-bot',
+        title: 'Snack-Bot 3000',
+        genre: 'Funny / Sci-Fi',
+        readTime: '~3 min',
+        summary: 'You wire a tiny computer into a rolling mini-fridge so nobody has to get off the couch. It immediately develops opinions.',
+        accentTint: '#6B8A6E',
+        icon: 'bot',
+        startNode: 's1',
+        nodes: {
+          s1: {
+            turn: 'kid',
+            sentences: [
+              'In theory, Snack-Bot 3000 was a genius idea.',
+              'You strapped old skateboard wheels to a mini-cooler and hooked up a tiny voice speaker.'
+            ],
+            next: 's2'
+          },
+          s2: {
+            turn: 'parent',
+            sentences: [
+              'Your friend Maya wrote the code on a laptop covered in cat stickers.',
+              'She swore it was simple: press the green button, and the cooler rolls over with chips and apple slices.'
+            ],
+            next: 's3'
+          },
+          s3: {
+            turn: 'kid',
+            sentences: [
+              'You press the green button.',
+              'Snack-Bot spins in a slow circle, bumps the coffee table, and says in a very calm robot voice:',
+              '"No. You have already had enough crunchy triangles today."'
+            ],
+            choicePrompt: 'How do you handle a bossy robot?',
+            choices: [
+              { label: 'Bribe it with a polite "please"', target: 's4_polite' },
+              { label: 'Challenge it to a staring contest', target: 's4_stare' }
+            ]
+          },
+          s4_polite: {
+            turn: 'kid',
+            sentences: [
+              '"Snack-Bot, may I please have one snack?" you ask.',
+              'The cooler pauses for three dramatic seconds.',
+              '"Politeness accepted," it hums, and rolls straight into the dog bed with a squeak.'
+            ],
+            next: 's5_end'
+          },
+          s4_stare: {
+            turn: 'kid',
+            sentences: [
+              'You lean down and stare right at the sticker eyes Maya drew on the lid.',
+              'Snack-Bot flashes a tiny blue light and plays a dramatic drumroll.',
+              'Then it slowly backs into the hallway and locks itself behind the laundry basket.'
+            ],
+            next: 's5_end'
+          },
+          s5_end: {
+            turn: 'parent',
+            sentences: [
+              'Maya is laughing so hard she can barely type on her laptop.',
+              'She scrolls to the bottom of the code and spots one extra line her little brother snuck in before dinner.',
+              'Snack-Bot wasn’t broken at all—it just got upgraded to "Boss Mode."'
+            ],
+            ending: 'Mission Complete: Boss Mode Found',
+            endingNote: 'You solved the mystery of the sassy mini-fridge. Tomorrow: teaching it to bring pretzels.'
+          }
+        }
+      },
+      {
+        id: 'midnight-octopi',
+        title: 'The Tank 4 Bandit',
+        genre: 'Weird Science',
+        readTime: '~3 min',
+        summary: 'At the city aquarium, crabs keep vanishing overnight—and the floor between Tank 4 and Tank 5 is mysteriously wet.',
+        accentTint: '#8C6E85',
+        icon: 'wave',
+        startNode: 'o1',
+        nodes: {
+          o1: {
+            turn: 'kid',
+            sentences: [
+              'Every morning for a week, the night guard at Harbor Aquarium found puddles between Tank 4 and Tank 5.',
+              'No broken pipes. No open doors. Just wet floor tiles.'
+            ],
+            next: 'o2'
+          },
+          o2: {
+            turn: 'parent',
+            sentences: [
+              'Even weirder, the crab snacks in Tank 5 were disappearing one by one.',
+              'Tank 4 only had one creature in it: a bright orange Pacific octopus named Pickle.'
+            ],
+            next: 'o3'
+          },
+          o3: {
+            turn: 'kid',
+            sentences: [
+              'On Friday night, the guard dimmed the hallway lights and set up a tablet camera.',
+              'At 1:14 AM, a single orange arm slipped through a tiny gap under the lid of Tank 4.'
+            ],
+            choicePrompt: 'What do you think Pickle did next?',
+            choices: [
+              { label: 'Made a break for the crab buffet next door', target: 'o4_buffet' },
+              { label: 'Covered the camera lens with a suction cup', target: 'o4_cam' }
+            ]
+          },
+          o4_buffet: {
+            turn: 'kid',
+            sentences: [
+              'Pickle slid out over the rim, flopped smoothly across the cold tile, and squeezed right into Tank 5.',
+              'Five minutes later, he glided back home like nothing ever happened.'
+            ],
+            next: 'o5_end'
+          },
+          o4_cam: {
+            turn: 'kid',
+            sentences: [
+              'Pickle actually paused, stared straight at the glowing tablet lens, and slowly draped an arm over the side of the shelf.',
+              'The whole screen went blurry orange for twenty seconds while he raided Tank 5.'
+            ],
+            next: 'o5_end'
+          },
+          o5_end: {
+            turn: 'parent',
+            sentences: [
+              'Real octopuses are famous escape artists—they can squeeze through any gap bigger than their beak.',
+              'The aquarium keepers couldn’t even be mad. They added a tighter lid and a puzzle jar with treats inside.',
+              'Pickle solved the puzzle jar in twelve minutes flat.'
+            ],
+            ending: 'Fact Unlocked: Escape Artist',
+            endingNote: 'You tracked down the sneakiest bandit in the building—and learned why octopuses love puzzles.'
+          }
+        }
+      },
+      {
+        id: 'buzzer-beater',
+        title: 'The Buzzer Beater',
+        genre: 'Basketball',
+        readTime: '~3 min',
+        summary: 'Down by one point with four seconds left on the clock. Your point guard calls a wild trick play nobody has ever tried in a game.',
+        accentTint: '#B86B43',
+        icon: 'basketball',
+        startNode: 'b1',
+        nodes: {
+          b1: {
+            turn: 'kid',
+            sentences: [
+              'Four seconds left on the scoreboard. Your team is down by one point.',
+              'The gym is so loud you can practically feel the bleachers buzzing under your sneakers.',
+              'Your teammate Jordan holds the ball on the sideline and flashes two fingers—code for the secret decoy play.'
+            ],
+            next: 'b2'
+          },
+          b2: {
+            turn: 'parent',
+            sentences: [
+              'You practiced the decoy play twice after school, and both times someone tripped over a cone.',
+              'The defender guarding you looks tired, breathing hard with her hands on her knees.',
+              'The ref blows the whistle and hands Jordan the ball.'
+            ],
+            next: 'b3'
+          },
+          b3: {
+            turn: 'kid',
+            sentences: [
+              'You sprint around the screen and catch the pass near the corner.',
+              'Three seconds. Two defenders are racing straight toward you.',
+              'Your friend Kai slips completely wide open right under the hoop.'
+            ],
+            choicePrompt: 'What’s your call?',
+            choices: [
+              { label: 'Fire a quick bounce pass to Kai', target: 'b4_pass' },
+              { label: 'Pump-fake and pull up for the shot', target: 'b4_shot' }
+            ]
+          },
+          b4_pass: {
+            turn: 'kid',
+            sentences: [
+              'You snap a low bounce pass right between two outstretched sneakers.',
+              'Kai catches it in stride, lays it softly off the square, and the red light flashes above the rim.',
+              'Nothing but net. Your whole bench erupts like you just won the finals.'
+            ],
+            next: 'b5_end'
+          },
+          b4_shot: {
+            turn: 'kid',
+            sentences: [
+              'You fake left—both defenders jump straight past you like synchronized frogs.',
+              'You step back, breathe out, and let it fly with a high rainbow arc.',
+              'The ball kisses the backboard, spins once on the rim, and drops right through as the buzzer sounds.'
+            ],
+            next: 'b5_end'
+          },
+          b5_end: {
+            turn: 'parent',
+            sentences: [
+              'Jordan jogs over grinning and taps your shoulder.',
+              '"Okay, fine," he laughs. "We’re officially keeping the cone play in the playbook."',
+              'Walking off the court, your legs feel like jelly—in the absolute best way.'
+            ],
+            ending: 'Game Winner: Clutch Finish',
+            endingNote: 'You stayed calm with the clock running down and sealed the win.'
+          }
+        }
+      },
+      {
+        id: 'lucky-sock',
+        title: 'The Lucky Sock',
+        genre: 'Sports / Funny',
+        readTime: '~3 min',
+        summary: 'Five minutes before the big weekend scrimmage, your captain loses her lucky striped sock—and panics. Time to think fast.',
+        accentTint: '#4D8076',
+        icon: 'trophy',
+        startNode: 'l1',
+        nodes: {
+          l1: {
+            turn: 'kid',
+            sentences: [
+              'Every athlete has one weird habit before a big game.',
+              'Your teammate Tessa’s habit is a neon green sock with a tiny pizza slice on the ankle.',
+              'Right now, she is sitting on the bench staring at her bare left foot in pure horror.'
+            ],
+            next: 'l2'
+          },
+          l2: {
+            turn: 'parent',
+            sentences: [
+              '"I can’t kick without it," Tessa whispers, dumping out her gym bag for the third time.',
+              'Out rolls two shin guards, a squished banana, and a shiny trophy sticker—no pizza sock.',
+              'The coach yells, "Warm-ups in three minutes!"'
+            ],
+            next: 'l3'
+          },
+          l3: {
+            turn: 'kid',
+            sentences: [
+              'You spot something neon green sticking out from under the equipment cart.',
+              'Wait—or is it just a spare referee flag?',
+              'Either way, Tessa is about two seconds away from wearing a towel on her foot.'
+            ],
+            choicePrompt: 'How do you save the pre-game?',
+            choices: [
+              { label: 'Dive under the cart to check the neon thing', target: 'l4_cart' },
+              { label: 'Invent a brand-new lucky team handshake', target: 'l4_shake' }
+            ]
+          },
+          l4_cart: {
+            turn: 'kid',
+            sentences: [
+              'You drop flat on the turf and reach under the metal wheels.',
+              'You pull out a very dusty, slightly wrinkled neon green sock.',
+              'Wait—it’s the team mascot puppet’s scarf. Tessa laughs so hard she forgets to be nervous.'
+            ],
+            next: 'l5_end'
+          },
+          l4_shake: {
+            turn: 'kid',
+            sentences: [
+              'You stand up and say, "Forget the sock. We’re doing the Triple Elbow Bump of Power."',
+              'It involves two fist bumps, a spin, and a dramatic high-five that accidentally misses.',
+              'The whole team cracks up and marches onto the field grinning.'
+            ],
+            next: 'l5_end'
+          },
+          l5_end: {
+            turn: 'parent',
+            sentences: [
+              'Ten minutes later, Tessa scores the opening goal wearing two completely mismatched plain socks.',
+              'After the game, she finally spots the real pizza sock zipped inside her water-bottle pocket.',
+              '"Keep it hidden," she grins. "The new luck works even better."'
+            ],
+            ending: 'Unlocked: Team Spirit Play',
+            endingNote: 'Turns out the magic wasn’t in the sock—it was staying loose and having fun.'
+          }
+        }
+      }
+    ];
+
+    // -------------------------------------------------------------------------
+    // Visual Therapy-Friendly Paper Tint Presets (low-glare, calm contrast)
+    // -------------------------------------------------------------------------
+    const TINT_THEMES = {
+      cream: {
+        id: 'cream',
+        label: 'Warm Cream',
+        bg: '#FBF7EF',
+        surface: '#F3ECE0',
+        border: '#E2D8C7',
+        ink: '#2B2925',
+        muted: '#666055',
+        focusBg: '#EFE4CC',
+        swatch: '#FBF7EF'
+      },
+      sage: {
+        id: 'sage',
+        label: 'Soft Sage',
+        bg: '#EDF3EE',
+        surface: '#E2ECE4',
+        border: '#CBD9CE',
+        ink: '#222C25',
+        muted: '#536358',
+        focusBg: '#D5E5D9',
+        swatch: '#EDF3EE'
+      },
+      mist: {
+        id: 'mist',
+        label: 'Misty Blue',
+        bg: '#EDF3F8',
+        surface: '#E1EAF2',
+        border: '#C8D6E3',
+        ink: '#202932',
+        muted: '#516273',
+        focusBg: '#D4E4F2',
+        swatch: '#EDF3F8'
+      },
+      peach: {
+        id: 'peach',
+        label: 'Peach Paper',
+        bg: '#FCF2EA',
+        surface: '#F4E6DA',
+        border: '#E5D1C1',
+        ink: '#2C2420',
+        muted: '#6C5A50',
+        focusBg: '#F2DCCB',
+        swatch: '#FCF2EA'
+      },
+      charcoal: {
+        id: 'charcoal',
+        label: 'Calm Dark',
+        bg: '#23262B',
+        surface: '#2C3037',
+        border: '#3C424B',
+        ink: '#E9E6DF',
+        muted: '#ABA69C',
+        focusBg: '#363C46',
+        swatch: '#23262B'
+      }
+    };
+
+    const FONT_OPTIONS = {
+      rounded: {
+        id: 'rounded',
+        label: 'Clean Rounded',
+        stack: '"Atkinson Hyperlegible", "Nunito", ui-rounded, "Hiragino Maru Gothic ProN", system-ui, -apple-system, sans-serif'
+      },
+      sans: {
+        id: 'sans',
+        label: 'Simple Sans',
+        stack: 'Verdana, "Segoe UI", system-ui, -apple-system, sans-serif'
+      },
+      serif: {
+        id: 'serif',
+        label: 'Book Serif',
+        stack: 'Georgia, "Iowan Old Style", "Palatino Linotype", serif'
+      }
+    };
+
+    const STORAGE_KEY = 'steadyread_reader_v1';
+
+    // -------------------------------------------------------------------------
+    // Default App State
+    // -------------------------------------------------------------------------
+    const defaultState = {
+      view: 'library', // 'library' | 'reader' | 'checkin' | 'parent'
+      prefs: {
+        tint: 'cream',
+        font: 'rounded',
+        fontSize: 21,
+        lineHeight: 2.0,
+        letterSpacing: 0.03,
+        maxWidthCh: 54,
+        rulerOn: true,
+        buddyRead: true,
+        voiceURI: '',
+        voiceStyle: 'warm', // 'slow' | 'warm' | 'steady'
+        voiceSource: 'parent-first', // 'parent-first' | 'studio' | 'device'
+        studioPersona: 'coach-sam'
+      },
+      bookmark: null, // { storyId, nodeId, history, cardsRead }
+      activeSession: null, // { storyId, nodeId, history, focusedIdx, cardsRead, startedAt }
+      pendingCheckin: null, // { storyId, storyTitle, cardsRead, status }
+      logs: [],
+      therapistNotes: 'Try Warm Cream or Soft Sage with roomy line spacing. Pause right away if words feel bouncy—stopping early is a win.',
+      badges: {
+        firstStory: false,
+        smartBreak: true,
+        choiceMaker: false
+      }
+    };
+
+    const VOICE_SOURCES = {
+      'parent-first': {
+        id: 'parent-first',
+        label: 'Custom Voice First',
+        desc: 'Plays your recording or uploaded clip whenever one exists; otherwise falls back smoothly.'
+      },
+      studio: {
+        id: 'studio',
+        label: 'Studio Narration',
+        desc: 'Uses custom neural/studio audio clips when attached, or the tuned storyteller voice.'
+      },
+      device: {
+        id: 'device',
+        label: 'Device Voice',
+        desc: 'Always uses your browser’s built-in voice with gentle pauses.'
+      }
+    };
+
+    const STUDIO_PERSONAS = {
+      'coach-sam': {
+        id: 'coach-sam',
+        label: 'Coach Sam',
+        desc: 'Warm, steady, encouraging — great for sports & action.'
+      },
+      'story-maya': {
+        id: 'story-maya',
+        label: 'Maya (Calm)',
+        desc: 'Relaxed storyteller tone — ideal for bedtime & mysteries.'
+      },
+      'sibling-leo': {
+        id: 'sibling-leo',
+        label: 'Leo (Friendly)',
+        desc: 'Upbeat older-sibling energy — fun for comedy & sci-fi.'
+      }
+    };
+
+    const VOICE_STYLES = {
+      slow: {
+        id: 'slow',
+        label: 'Slow & Clear',
+        desc: 'Extra gentle pace with longer pauses between sentences.',
+        rate: 0.80,
+        pitch: 1.0,
+        pauseMs: 520
+      },
+      warm: {
+        id: 'warm',
+        label: 'Warm Storyteller',
+        desc: 'Natural, cozy pace tuned for easy following.',
+        rate: 0.90,
+        pitch: 1.03,
+        pauseMs: 360
+      },
+      steady: {
+        id: 'steady',
+        label: 'Steady Coach',
+        desc: 'Slightly brisker, upbeat rhythm for confident reads.',
+        rate: 0.98,
+        pitch: 0.98,
+        pauseMs: 260
+      }
+    };
+
+    let speechQueueToken = 0;
+    let activeAudioEl = null;
+    let activeAudioUrl = null;
+    let audioClipIndex = {}; // { "storyId:nodeId": { kind: 'parent'|'studio', label, mimeType, size, updatedAt } }
+    let studioState = {
+      storyId: STORIES[0].id,
+      nodeId: STORIES[0].startNode,
+      isRecording: false,
+      recordingSec: 0,
+      mediaRecorder: null,
+      mediaStream: null,
+      timerId: null,
+      chunks: []
+    };
+
+    // -------------------------------------------------------------------------
+    // IndexedDB Audio Store (persists parent recordings & uploaded studio clips)
+    // -------------------------------------------------------------------------
+    const AUDIO_DB_NAME = 'steadyread_audio_v1';
+    const AUDIO_STORE = 'clips';
+
+    function openAudioDb() {
+      return new Promise((resolve, reject) => {
+        if (!('indexedDB' in window)) {
+          reject(new Error('IndexedDB unavailable'));
+          return;
+        }
+        const req = indexedDB.open(AUDIO_DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(AUDIO_STORE)) {
+            db.createObjectStore(AUDIO_STORE, { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function refreshAudioClipIndex() {
+      try {
+        const db = await openAudioDb();
+        return await new Promise((resolve) => {
+          const tx = db.transaction(AUDIO_STORE, 'readonly');
+          const store = tx.objectStore(AUDIO_STORE);
+          const req = store.getAll();
+          req.onsuccess = () => {
+            const idx = {};
+            for (const row of req.result || []) {
+              idx[row.key] = {
+                kind: row.kind || 'parent',
+                label: row.label || 'Audio clip',
+                mimeType: row.mimeType || 'audio/webm',
+                updatedAt: row.updatedAt || ''
+              };
+            }
+            audioClipIndex = idx;
+            resolve(idx);
+          };
+          req.onerror = () => resolve(audioClipIndex);
+        });
+      } catch {
+        return audioClipIndex;
+      }
+    }
+
+    async function saveAudioClip(key, blob, kind, label) {
+      const db = await openAudioDb();
+      const record = {
+        key,
+        blob,
+        kind: kind || 'parent',
+        label: label || (kind === 'studio' ? 'Studio narration' : 'Custom recording'),
+        mimeType: blob.type || 'audio/webm',
+        updatedAt: new Date().toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+      };
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(AUDIO_STORE, 'readwrite');
+        tx.objectStore(AUDIO_STORE).put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      audioClipIndex[key] = {
+        kind: record.kind,
+        label: record.label,
+        mimeType: record.mimeType,
+        updatedAt: record.updatedAt
+      };
+    }
+
+    async function getAudioClip(key) {
+      try {
+        const db = await openAudioDb();
+        return await new Promise((resolve) => {
+          const tx = db.transaction(AUDIO_STORE, 'readonly');
+          const req = tx.objectStore(AUDIO_STORE).get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+      } catch {
+        return null;
+      }
+    }
+
+    async function deleteAudioClip(key) {
+      try {
+        const db = await openAudioDb();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(AUDIO_STORE, 'readwrite');
+          tx.objectStore(AUDIO_STORE).delete(key);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        delete audioClipIndex[key];
+      } catch {
+        // Ignore
+      }
+    }
+
+    function stopRecordingIfActive() {
+      if (studioState.timerId) {
+        clearInterval(studioState.timerId);
+        studioState.timerId = null;
+      }
+      if (studioState.mediaRecorder && studioState.mediaRecorder.state !== 'inactive') {
+        try { studioState.mediaRecorder.stop(); } catch {}
+      }
+      if (studioState.mediaStream) {
+        studioState.mediaStream.getTracks().forEach(t => t.stop());
+        studioState.mediaStream = null;
+      }
+      studioState.isRecording = false;
+    }
+
+    function getClipKey(storyId, nodeId) {
+      return `${storyId}:${nodeId}`;
+    }
+
+    function getTotalCardCount() {
+      return STORIES.reduce((sum, s) => sum + Object.keys(s.nodes).length, 0);
+    }
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return structuredClone(defaultState);
+        const parsed = JSON.parse(raw);
+        return {
+          ...structuredClone(defaultState),
+          ...parsed,
+          prefs: { ...defaultState.prefs, ...(parsed.prefs || {}) },
+          badges: { ...defaultState.badges, ...(parsed.badges || {}) },
+          view: 'library',
+          activeSession: null,
+          pendingCheckin: null
+        };
+      } catch {
+        return structuredClone(defaultState);
+      }
+    }
+
+    let cloudUser = null;
+    let cloudSaveTimer = null;
+
+    function saveState() {
+      try {
+        const toSave = {
+          prefs: state.prefs,
+          bookmark: state.bookmark,
+          logs: state.logs,
+          therapistNotes: state.therapistNotes,
+          badges: state.badges
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+      } catch {
+        // Ignore storage errors in restricted iframes
+      }
+
+      if (cloudUser && window.SteadyReadCloud?.ready) {
+        clearTimeout(cloudSaveTimer);
+        cloudSaveTimer = setTimeout(() => {
+          window.SteadyReadCloud.saveProfile(cloudUser.uid, {
+            displayName: cloudUser.displayName || '',
+            prefs: state.prefs,
+            bookmark: state.bookmark,
+            badges: state.badges,
+            therapistNotes: state.therapistNotes
+          }).catch(() => {
+            showToast('Could not sync settings to cloud right now.');
+          });
+        }, 400);
+      }
+    }
+
+    function updateAuthUI() {
+      const btn = document.getElementById('authBtn');
+      const notice = document.getElementById('authNotice');
+      if (!btn) return;
+      if (cloudUser) {
+        const first = (cloudUser.displayName || cloudUser.email || 'Account').split(/[\s@]/)[0];
+        btn.textContent = `${first} · Sign out`;
+        btn.className = 'tap-target px-3 py-1.5 rounded-lg text-xs font-medium calm-transition border border-[var(--primary)] bg-[var(--background)] text-[var(--primary)]';
+        if (notice) notice.classList.add('hidden');
+      } else {
+        btn.textContent = 'Sign in';
+        btn.className = 'tap-target px-3 py-1.5 rounded-lg text-xs font-medium calm-transition border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)]';
+      }
+    }
+
+    function showOpenInBrowserNotice(msg) {
+      const notice = document.getElementById('authNotice');
+      if (!notice) return;
+      const href = window.location.href;
+      notice.innerHTML = `<span>${escapeHtml(msg)}</span><a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" class="underline font-medium text-[var(--primary)]">Open in Browser to Sign In</a>`;
+      notice.classList.remove('hidden');
+    }
+
+    let state = loadState();
+    let touchStartX = null;
+
+    // -------------------------------------------------------------------------
+    // Voice & Read-Aloud Engine
+    // -------------------------------------------------------------------------
+    function getRankedEnglishVoices() {
+      if (!('speechSynthesis' in window)) return [];
+      const all = window.speechSynthesis.getVoices() || [];
+      const en = all.filter(v => (v.lang || '').toLowerCase().startsWith('en'));
+      const pool = en.length > 0 ? en : all;
+
+      const scoreVoice = (v) => {
+        const n = `${v.name} ${v.voiceURI}`.toLowerCase();
+        let score = 0;
+        if (n.includes('natural') || n.includes('neural') || n.includes('enhanced') || n.includes('premium') || n.includes('wavenet')) score += 50;
+        if (n.includes('samantha') || n.includes('ava') || n.includes('allison') || n.includes('zoe') || n.includes('nicky') || n.includes('aaron') || n.includes('karen') || n.includes('aria') || n.includes('jenny') || n.includes('guy') || n.includes('serena') || n.includes('daniel')) score += 25;
+        if (n.includes('google us english') || n.includes('google uk english')) score += 15;
+        if ((v.lang || '').toLowerCase().startsWith('en-us')) score += 6;
+        if (n.includes('espeak') || n.includes('compact') || n.includes('robot') || n.includes('whisper') || n.includes('zarvox')) score -= 40;
+        return score;
+      };
+
+      return [...pool].sort((a, b) => scoreVoice(b) - scoreVoice(a));
+    }
+
+    function pickBestVoice() {
+      const voices = getRankedEnglishVoices();
+      if (voices.length === 0) return null;
+      if (state.prefs.voiceURI) {
+        const exact = voices.find(v => v.voiceURI === state.prefs.voiceURI);
+        if (exact) return exact;
+      }
+      return voices[0];
+    }
+
+    function stopSpeech() {
+      speechQueueToken += 1;
+      if (activeAudioEl) {
+        try {
+          activeAudioEl.pause();
+          activeAudioEl.currentTime = 0;
+        } catch {}
+        activeAudioEl = null;
+      }
+      if (activeAudioUrl) {
+        try { URL.revokeObjectURL(activeAudioUrl); } catch {}
+        activeAudioUrl = null;
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    }
+
+    const STORY_NARRATORS = {
+      'attic-signal': { name: 'Maya', vibe: 'Cozy mystery' },
+      'snack-bot': { name: 'Ziggy', vibe: 'Playful sci-fi' },
+      'midnight-octopi': { name: 'Devon', vibe: 'Curious nature' },
+      'buzzer-beater': { name: 'Coach Sam', vibe: 'Warm coach' },
+      'lucky-sock': { name: 'Leo', vibe: 'Upbeat teammate' }
+    };
+
+    function getStudioAudioUrl(storyId, nodeId) {
+      return `./audio/${storyId}/${nodeId}.mp3`;
+    }
+
+    async function playAudioUrl(url, onComplete, onError) {
+      stopSpeech();
+      const myToken = speechQueueToken;
+      const audio = new Audio(url);
+      activeAudioEl = audio;
+      audio.onended = () => {
+        if (myToken === speechQueueToken) stopSpeech();
+        onComplete?.();
+      };
+      audio.onerror = () => {
+        if (myToken === speechQueueToken) stopSpeech();
+        onError?.();
+      };
+      try {
+        await audio.play();
+        return true;
+      } catch {
+        if (myToken === speechQueueToken) stopSpeech();
+        onError?.();
+        return false;
+      }
+    }
+
+    async function playStoredClip(key, onComplete, onError) {
+      stopSpeech();
+      const myToken = speechQueueToken;
+      const record = await getAudioClip(key);
+      if (myToken !== speechQueueToken) return false;
+      if (!record || !record.blob) return false;
+      const url = URL.createObjectURL(record.blob);
+      const audio = new Audio(url);
+      activeAudioUrl = url;
+      activeAudioEl = audio;
+      audio.onended = () => {
+        if (myToken === speechQueueToken) stopSpeech();
+        onComplete?.();
+      };
+      audio.onerror = () => {
+        if (myToken === speechQueueToken) stopSpeech();
+        onError?.();
+      };
+      try {
+        await audio.play();
+        return true;
+      } catch {
+        if (myToken === speechQueueToken) stopSpeech();
+        onError?.();
+        return false;
+      }
+    }
+
+    function speakText(text) {
+      if (!('speechSynthesis' in window)) {
+        showToast('Audio read-aloud isn’t available in this browser view.');
+        return;
+      }
+      stopSpeech();
+      const style = VOICE_STYLES[state.prefs.voiceStyle] || VOICE_STYLES.warm;
+      const utter = new SpeechSynthesisUtterance(text);
+      const voice = pickBestVoice();
+      if (voice) utter.voice = voice;
+      utter.rate = style.rate;
+      utter.pitch = style.pitch;
+      window.speechSynthesis.speak(utter);
+    }
+
+    function speakCardSentences(sentences, onSentenceChange, onComplete) {
+      if (!('speechSynthesis' in window)) {
+        showToast('Audio read-aloud isn’t available in this browser view.');
+        return;
+      }
+      stopSpeech();
+      const myToken = speechQueueToken;
+      const style = VOICE_STYLES[state.prefs.voiceStyle] || VOICE_STYLES.warm;
+      const voice = pickBestVoice();
+
+      const speakNext = (idx) => {
+        if (myToken !== speechQueueToken) return;
+        if (idx >= sentences.length) {
+          onComplete?.();
+          return;
+        }
+        onSentenceChange?.(idx);
+        const utter = new SpeechSynthesisUtterance(sentences[idx]);
+        if (voice) utter.voice = voice;
+        utter.rate = style.rate;
+        utter.pitch = style.pitch;
+        utter.onend = () => {
+          if (myToken !== speechQueueToken) return;
+          setTimeout(() => speakNext(idx + 1), style.pauseMs);
+        };
+        utter.onerror = () => {
+          if (myToken !== speechQueueToken) return;
+          onComplete?.();
+        };
+        window.speechSynthesis.speak(utter);
+      };
+
+      speakNext(0);
+    }
+
+    if ('speechSynthesis' in window && typeof window.speechSynthesis.onvoiceschanged !== 'undefined') {
+      window.speechSynthesis.onvoiceschanged = () => {
+        if (state.view === 'parent') {
+          const sel = document.getElementById('optVoiceSelect');
+          if (sel) renderParent();
+        }
+      };
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => el.classList.add('hidden'), 2600);
+    }
+
+    function getPresetSummary() {
+      const tint = TINT_THEMES[state.prefs.tint] || TINT_THEMES.cream;
+      return `${tint.label} · ${state.prefs.fontSize}px · ${state.prefs.lineHeight.toFixed(1)} line`;
+    }
+
+    function formatNow() {
+      return new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function getStoryIcon(type) {
+      if (type === 'flashlight') {
+        return `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6c0 2-2 2-2 4v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V10c0-2-2-2-2-4V2h12z"/><line x1="6" y1="6" x2="18" y2="6"/><line x1="12" y1="12" x2="12" y2="12"/></svg>`;
+      }
+      if (type === 'bot') {
+        return `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8.01" y2="16"/><line x1="16" y1="16" x2="16.01" y2="16"/></svg>`;
+      }
+      if (type === 'basketball') {
+        return `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 0 0 18"/><path d="M12 3a15 15 0 0 1 0 18"/></svg>`;
+      }
+      if (type === 'trophy') {
+        return `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4a2 2 0 0 1-2-2V5h4"/><path d="M18 9h2a2 2 0 0 0 2-2V5h-4"/><path d="M6 5h12v5a6 6 0 0 1-12 0V5Z"/><path d="M12 16v4"/><path d="M8 20h8"/></svg>`;
+      }
+      return `<svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M2 17c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/><path d="M2 7c2-2 4-2 6 0s4 2 6 0 4-2 6 0"/></svg>`;
+    }
+
+    function updateNavStyles() {
+      const libBtn = document.getElementById('navLibrary');
+      const parBtn = document.getElementById('navParent');
+
+      if (state.view === 'parent') {
+        parBtn.className = 'tap-target px-3 py-1.5 rounded-lg text-sm font-medium calm-transition bg-[var(--primary)] text-[var(--primary-foreground)] border border-transparent';
+        libBtn.className = 'tap-target px-3 py-1.5 rounded-lg text-sm font-medium calm-transition bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)]';
+      } else {
+        libBtn.className = 'tap-target px-3 py-1.5 rounded-lg text-sm font-medium calm-transition bg-[var(--primary)] text-[var(--primary-foreground)] border border-transparent';
+        parBtn.className = 'tap-target px-3 py-1.5 rounded-lg text-sm font-medium calm-transition bg-[var(--card)] text-[var(--foreground)] border border-[var(--border)]';
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // Render: Kid Library View
+    // -------------------------------------------------------------------------
+    function renderLibrary() {
+      const container = document.getElementById('viewContainer');
+      const tint = TINT_THEMES[state.prefs.tint] || TINT_THEMES.cream;
+      const bmStory = state.bookmark ? STORIES.find(s => s.id === state.bookmark.storyId) : null;
+
+      const badgeCount = Object.values(state.badges).filter(Boolean).length;
+
+      container.innerHTML = `
+        <!-- Welcome Strip -->
+        <section class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div class="space-y-1">
+            <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-[var(--foreground)]">Pick a quick story</h1>
+            <p class="text-sm text-[var(--muted-foreground)]">Short cards, no timers, stop anytime your eyes want a break.</p>
+          </div>
+          <div class="inline-flex items-center gap-2 self-start sm:self-auto px-3 py-1.5 rounded-full bg-[var(--card)] border border-[var(--border)] text-xs text-[var(--muted-foreground)]">
+            <span>Comfort tint:</span>
+            <span class="w-3.5 h-3.5 rounded-full border border-[var(--border)]" style="background:${tint.swatch}"></span>
+            <span class="font-medium text-[var(--foreground)]">${escapeHtml(tint.label)}</span>
+          </div>
+        </section>
+
+        ${bmStory ? `
+        <!-- Continue Bookmark Card -->
+        <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="space-y-0.5 min-w-0">
+            <p class="text-xs font-medium uppercase tracking-wide text-[var(--primary)]">Saved bookmark</p>
+            <p class="text-base font-semibold text-[var(--foreground)] truncate">${escapeHtml(bmStory.title)}</p>
+            <p class="text-xs text-[var(--muted-foreground)]">You paused on card ${state.bookmark.cardsRead}. Ready whenever you are.</p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button id="clearBookmarkBtn" class="tap-target px-3 py-2 rounded-xl text-xs font-medium border border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]">Clear</button>
+            <button id="resumeStoryBtn" class="tap-target px-4 py-2 rounded-xl text-sm font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">Keep reading</button>
+          </div>
+        </section>
+        ` : ''}
+
+        <!-- Story Cards Grid -->
+        <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          ${STORIES.map(story => `
+            <article class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 flex flex-col justify-between gap-4 hover:border-[var(--primary)] calm-transition">
+              <div class="space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="inline-flex items-center justify-center w-10 h-10 rounded-xl text-white shrink-0" style="background:${story.accentTint}">
+                    ${getStoryIcon(story.icon)}
+                  </span>
+                  <span class="text-xs px-2.5 py-1 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--muted-foreground)]">${escapeHtml(story.readTime)}</span>
+                </div>
+                <div class="space-y-1">
+                  <p class="text-xs font-medium text-[var(--muted-foreground)]">${escapeHtml(story.genre)} · Voice: ${escapeHtml((STORY_NARRATORS[story.id] || {}).name || 'Studio')}</p>
+                  <h2 class="text-base font-semibold text-[var(--foreground)]">${escapeHtml(story.title)}</h2>
+                  <p class="text-sm text-[var(--muted-foreground)] leading-relaxed">${escapeHtml(story.summary)}</p>
+                </div>
+              </div>
+              <button data-start-story="${story.id}" class="tap-target w-full px-4 py-2.5 rounded-xl text-sm font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">
+                Start episode
+              </button>
+            </article>
+          `).join('')}
+        </section>
+
+        <!-- Low-Pressure Explorer Badges -->
+        <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="text-sm font-semibold text-[var(--foreground)]">Explorer Badges</h2>
+            <span class="text-xs text-[var(--muted-foreground)]">${badgeCount} of 3 unlocked</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            ${renderBadgeChip('First Episode', 'Finished any story card run', state.badges.firstStory)}
+            ${renderBadgeChip('Smart Eye Break', 'Paused early with Rest My Eyes', state.badges.smartBreak)}
+            ${renderBadgeChip('Plot Twist Pick', 'Made a story choice', state.badges.choiceMaker)}
+          </div>
+        </section>
+      `;
+
+      document.querySelectorAll('[data-start-story]').forEach(btn => {
+        btn.addEventListener('click', () => startStory(btn.dataset.startStory));
+      });
+
+      const resumeBtn = document.getElementById('resumeStoryBtn');
+      if (resumeBtn) {
+        resumeBtn.addEventListener('click', () => {
+          state.activeSession = {
+            ...structuredClone(state.bookmark),
+            focusedIdx: 0,
+            startedAt: Date.now()
+          };
+          state.view = 'reader';
+          render();
+        });
+      }
+
+      const clearBtn = document.getElementById('clearBookmarkBtn');
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+          state.bookmark = null;
+          saveState();
+          render();
+        });
+      }
+    }
+
+    function renderBadgeChip(title, desc, unlocked) {
+      return `
+        <div class="rounded-xl p-3 border ${unlocked ? 'border-[var(--primary)] bg-[var(--background)]' : 'border-[var(--border)] bg-[var(--background)] opacity-55'} flex items-start gap-2.5">
+          <span class="mt-0.5 inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-bold shrink-0 ${unlocked ? 'bg-[var(--primary)] text-[var(--primary-foreground)]' : 'bg-[var(--border)] text-[var(--muted-foreground)]'}">
+            ${unlocked ? '✓' : '·'}
+          </span>
+          <div class="min-w-0">
+            <p class="text-xs font-semibold text-[var(--foreground)]">${escapeHtml(title)}</p>
+            <p class="text-xs text-[var(--muted-foreground)] leading-snug">${escapeHtml(desc)}</p>
+          </div>
+        </div>
+      `;
+    }
+
+    function startStory(storyId) {
+      const story = STORIES.find(s => s.id === storyId);
+      if (!story) return;
+      state.activeSession = {
+        storyId: story.id,
+        nodeId: story.startNode,
+        history: [],
+        focusedIdx: 0,
+        cardsRead: 1,
+        startedAt: Date.now()
+      };
+      state.view = 'reader';
+      render();
+    }
+
+    // -------------------------------------------------------------------------
+    // Render: Distraction-Free Card Reader View
+    // -------------------------------------------------------------------------
+    function renderReader() {
+      const container = document.getElementById('viewContainer');
+      const session = state.activeSession;
+      const story = session ? STORIES.find(s => s.id === session.storyId) : null;
+      const node = story ? story.nodes[session.nodeId] : null;
+      if (!story || !node) {
+        state.view = 'library';
+        render();
+        return;
+      }
+
+      const tint = TINT_THEMES[state.prefs.tint] || TINT_THEMES.cream;
+      const font = FONT_OPTIONS[state.prefs.font] || FONT_OPTIONS.rounded;
+      const totalApprox = 5;
+      const pct = Math.min(100, Math.round((session.cardsRead / totalApprox) * 100));
+
+      const turnLabel = node.turn === 'parent' ? "Buddy’s turn" : "Your turn";
+      const turnStyle = node.turn === 'parent'
+        ? `background:${tint.surface}; color:${tint.muted}; border:1px solid ${tint.border};`
+        : `background:${tint.focusBg}; color:${tint.ink}; border:1px solid ${tint.border};`;
+
+      const sentencesHtml = node.sentences.map((sentence, idx) => {
+        const isFocused = idx === session.focusedIdx;
+        const wordsHtml = sentence.split(/(\s+)/).map(token => {
+          if (/^\s+$/.test(token)) return token;
+          const cleanWord = token.replace(/^[^a-zA-Z0-9’']+|[^a-zA-Z0-9’']+$/g, '');
+          return `<span class="word-chip" data-word="${escapeHtml(cleanWord)}">${escapeHtml(token)}</span>`;
+        }).join('');
+        return `<span class="sentence-span ${isFocused ? 'is-focused' : ''}" data-sentence-idx="${idx}" style="${isFocused && state.prefs.rulerOn ? `background:${tint.focusBg};` : ''}">${wordsHtml}</span>`;
+      }).join(' ');
+
+      container.innerHTML = `
+        <!-- Minimal Reader Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <button id="backToShelfBtn" class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)]">
+              ← Stories
+            </button>
+            <div class="min-w-0">
+              <p class="text-sm font-semibold text-[var(--foreground)] truncate">${escapeHtml(story.title)}</p>
+              <p class="text-xs text-[var(--muted-foreground)]">Card ${session.cardsRead} of ${totalApprox}</p>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button id="toggleRulerBtn" class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition ${state.prefs.rulerOn ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent' : 'bg-[var(--card)] text-[var(--foreground)] border-[var(--border)]'}">
+              Focus Ruler: ${state.prefs.rulerOn ? 'On' : 'Off'}
+            </button>
+            <button id="restEyesBtn" class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)]">
+              Rest my eyes
+            </button>
+          </div>
+        </div>
+
+        <!-- Calm Progress Bar -->
+        <div class="w-full h-2 rounded-full overflow-hidden bg-[var(--card)] border border-[var(--border)]">
+          <div class="h-full calm-transition rounded-full bg-[var(--primary)]" style="width:${pct}%"></div>
+        </div>
+
+        <!-- Low-Glare Paper Reading Surface -->
+        <section
+          id="readingCardSurface"
+          class="rounded-3xl p-6 sm:p-10 calm-transition shadow-sm border"
+          style="background:${tint.bg}; border-color:${tint.border}; color:${tint.ink};"
+        >
+          <div class="mx-auto space-y-6" style="max-width:${state.prefs.maxWidthCh}ch;">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              ${state.prefs.buddyRead ? `
+                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium" style="${turnStyle}">
+                  ${escapeHtml(turnLabel)}
+                </span>
+              ` : `<span></span>`}
+
+              <button id="listenCardBtn" class="tap-target inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium calm-transition" style="background:${tint.surface}; color:${tint.ink}; border:1px solid ${tint.border};">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+                <span id="listenCardLabel">${
+                  (() => {
+                    const clip = audioClipIndex[getClipKey(story.id, session.nodeId)];
+                    const narr = (STORY_NARRATORS[story.id] || {}).name || 'Studio';
+                    if (state.prefs.voiceSource === 'parent-first' && clip && clip.kind !== 'studio') return 'Play custom voice';
+                    if (state.prefs.voiceSource !== 'device' && clip && clip.kind === 'studio') return 'Play custom clip';
+                    if (state.prefs.voiceSource !== 'device') return `Play ${escapeHtml(narr)}`;
+                    return 'Read card aloud';
+                  })()
+                }</span>
+              </button>
+            </div>
+
+            <!-- Story Text -->
+            <p
+              id="readingText"
+              class="reading-card-text ${state.prefs.rulerOn ? 'ruler-active' : ''}"
+              style="
+                font-family:${font.stack};
+                font-size:${state.prefs.fontSize}px;
+                line-height:${state.prefs.lineHeight};
+                letter-spacing:${state.prefs.letterSpacing}em;
+                color:${tint.ink};
+              "
+            >
+              ${sentencesHtml}
+            </p>
+
+            <p class="text-xs" style="color:${tint.muted};">
+              ${state.prefs.rulerOn ? 'Tip: Tap any sentence to move the focus highlight, or tap a word to hear it.' : 'Tip: Tap any tricky word to hear it read aloud.'}
+            </p>
+
+            ${node.ending ? `
+              <div class="rounded-2xl p-4 space-y-1 border" style="background:${tint.surface}; border-color:${tint.border};">
+                <p class="text-xs font-semibold uppercase tracking-wide" style="color:${tint.muted};">Episode complete</p>
+                <p class="text-base font-semibold" style="color:${tint.ink};">${escapeHtml(node.ending)}</p>
+                <p class="text-sm" style="color:${tint.muted};">${escapeHtml(node.endingNote)}</p>
+              </div>
+            ` : ''}
+
+            ${node.choices ? `
+              <div class="space-y-2.5 pt-1">
+                <p class="text-sm font-semibold" style="color:${tint.ink};">${escapeHtml(node.choicePrompt)}</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  ${node.choices.map((c, i) => `
+                    <button
+                      data-choice-target="${c.target}"
+                      class="tap-target text-left px-4 py-3 rounded-2xl text-sm font-semibold border calm-transition"
+                      style="background:${tint.surface}; border-color:${tint.border}; color:${tint.ink};"
+                    >
+                      ${i + 1}. ${escapeHtml(c.label)}
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        </section>
+
+        <!-- Bottom Navigation Controls (Big Tablet/Phone Tap Targets) -->
+        <div class="flex items-center justify-between gap-3">
+          <button
+            id="prevCardBtn"
+            class="tap-target px-4 py-3 rounded-2xl text-sm font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] ${session.history.length === 0 ? 'opacity-40 pointer-events-none' : ''}"
+          >
+            ← Back
+          </button>
+
+          ${node.next ? `
+            <button id="nextCardBtn" class="tap-target flex-1 sm:flex-none sm:min-w-[190px] px-6 py-3 rounded-2xl text-sm font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">
+              Next card →
+            </button>
+          ` : node.ending ? `
+            <button id="finishStoryBtn" class="tap-target flex-1 sm:flex-none sm:min-w-[190px] px-6 py-3 rounded-2xl text-sm font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">
+              Finish &amp; check in
+            </button>
+          ` : `
+            <span class="text-xs text-[var(--muted-foreground)]">Pick a choice above to keep going</span>
+          `}
+        </div>
+      `;
+
+      // Bind Reader Controls
+      document.getElementById('backToShelfBtn').addEventListener('click', () => {
+        stopSpeech();
+        state.bookmark = {
+          storyId: session.storyId,
+          nodeId: session.nodeId,
+          history: session.history,
+          cardsRead: session.cardsRead
+        };
+        saveState();
+        state.view = 'library';
+        showToast('Saved your spot in Stories.');
+        render();
+      });
+
+      document.getElementById('toggleRulerBtn').addEventListener('click', () => {
+        state.prefs.rulerOn = !state.prefs.rulerOn;
+        saveState();
+        render();
+      });
+
+      document.getElementById('listenCardBtn').addEventListener('click', async () => {
+        const btn = document.getElementById('listenCardBtn');
+        const labelEl = document.getElementById('listenCardLabel');
+        const clipKey = getClipKey(story.id, session.nodeId);
+        const clipMeta = audioClipIndex[clipKey];
+        const narr = (STORY_NARRATORS[story.id] || {}).name || 'Studio';
+        const getIdleLabel = () => {
+          if (state.prefs.voiceSource === 'parent-first' && clipMeta && clipMeta.kind !== 'studio') return 'Play custom voice';
+          if (state.prefs.voiceSource !== 'device' && clipMeta && clipMeta.kind === 'studio') return 'Play custom clip';
+          if (state.prefs.voiceSource !== 'device') return `Play ${narr}`;
+          return 'Read card aloud';
+        };
+        const resetBtn = () => {
+          const liveBtn = document.getElementById('listenCardBtn');
+          const liveLabel = document.getElementById('listenCardLabel');
+          if (liveBtn) liveBtn.dataset.speaking = '0';
+          if (liveLabel) liveLabel.textContent = getIdleLabel();
+        };
+
+        if (btn.dataset.speaking === '1') {
+          stopSpeech();
+          resetBtn();
+          return;
+        }
+
+        btn.dataset.speaking = '1';
+        if (labelEl) labelEl.textContent = 'Stop audio';
+
+        // 1. Custom recording / uploaded clip in IndexedDB
+        if (state.prefs.voiceSource !== 'device' && clipMeta) {
+          const shouldPlayClip = (state.prefs.voiceSource === 'parent-first') || clipMeta.kind === 'studio';
+          if (shouldPlayClip) {
+            const played = await playStoredClip(clipKey, resetBtn, () => {});
+            if (played) return;
+          }
+        }
+
+        // 2. Built-in custom Gemini TTS MP3 for this story card
+        if (state.prefs.voiceSource !== 'device') {
+          const mp3Url = getStudioAudioUrl(story.id, session.nodeId);
+          const ok = await playAudioUrl(mp3Url, resetBtn, () => {
+            showToast(`Studio MP3 not found — using device voice.`);
+          });
+          if (ok) return;
+        }
+
+        // 3. Fallback: sentence-synced device voice
+        const tintNow = TINT_THEMES[state.prefs.tint] || TINT_THEMES.cream;
+        speakCardSentences(
+          node.sentences,
+          (activeIdx) => {
+            session.focusedIdx = activeIdx;
+            document.querySelectorAll('[data-sentence-idx]').forEach(el => {
+              const i = Number(el.dataset.sentenceIdx);
+              if (i === activeIdx) {
+                el.classList.add('is-focused');
+                if (state.prefs.rulerOn) el.style.background = tintNow.focusBg;
+              } else {
+                el.classList.remove('is-focused');
+                el.style.background = '';
+              }
+            });
+          },
+          resetBtn
+        );
+      });
+
+      document.getElementById('restEyesBtn').addEventListener('click', () => {
+        stopSpeech();
+        state.bookmark = {
+          storyId: session.storyId,
+          nodeId: session.nodeId,
+          history: session.history,
+          cardsRead: session.cardsRead
+        };
+        state.badges.smartBreak = true;
+        state.pendingCheckin = {
+          storyId: story.id,
+          storyTitle: story.title,
+          cardsRead: session.cardsRead,
+          status: 'Rested eyes early'
+        };
+        saveState();
+        state.view = 'checkin';
+        render();
+      });
+
+      document.querySelectorAll('[data-sentence-idx]').forEach(el => {
+        el.addEventListener('click', (e) => {
+          const wordEl = e.target.closest('.word-chip');
+          const idx = Number(el.dataset.sentenceIdx);
+          if (state.prefs.rulerOn && idx !== session.focusedIdx) {
+            session.focusedIdx = idx;
+            render();
+            if (wordEl && wordEl.dataset.word) {
+              speakText(wordEl.dataset.word);
+            }
+          } else if (wordEl && wordEl.dataset.word) {
+            speakText(wordEl.dataset.word);
+          }
+        });
+      });
+
+      document.querySelectorAll('[data-choice-target]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          stopSpeech();
+          state.badges.choiceMaker = true;
+          session.history.push(session.nodeId);
+          session.nodeId = btn.dataset.choiceTarget;
+          session.cardsRead += 1;
+          session.focusedIdx = 0;
+          saveState();
+          render();
+        });
+      });
+
+      const prevBtn = document.getElementById('prevCardBtn');
+      if (prevBtn) {
+        prevBtn.addEventListener('click', () => {
+          if (session.history.length === 0) return;
+          stopSpeech();
+          session.nodeId = session.history.pop();
+          session.cardsRead = Math.max(1, session.cardsRead - 1);
+          session.focusedIdx = 0;
+          render();
+        });
+      }
+
+      const nextBtn = document.getElementById('nextCardBtn');
+      if (nextBtn) {
+        nextBtn.addEventListener('click', () => {
+          stopSpeech();
+          session.history.push(session.nodeId);
+          session.nodeId = node.next;
+          session.cardsRead += 1;
+          session.focusedIdx = 0;
+          render();
+        });
+      }
+
+      const finishBtn = document.getElementById('finishStoryBtn');
+      if (finishBtn) {
+        finishBtn.addEventListener('click', () => {
+          stopSpeech();
+          state.badges.firstStory = true;
+          state.bookmark = null;
+          state.pendingCheckin = {
+            storyId: story.id,
+            storyTitle: story.title,
+            cardsRead: session.cardsRead,
+            status: 'Finished episode'
+          };
+          saveState();
+          state.view = 'checkin';
+          render();
+        });
+      }
+
+      // Touch swipe support for tablets & phones
+      const surface = document.getElementById('readingCardSurface');
+      surface.addEventListener('touchstart', (e) => {
+        touchStartX = e.changedTouches[0]?.clientX ?? null;
+      }, { passive: true });
+
+      surface.addEventListener('touchend', (e) => {
+        if (touchStartX === null) return;
+        const dx = (e.changedTouches[0]?.clientX ?? touchStartX) - touchStartX;
+        touchStartX = null;
+        if (dx < -60 && node.next) {
+          nextBtn?.click();
+        } else if (dx > 60 && session.history.length > 0) {
+          prevBtn?.click();
+        }
+      }, { passive: true });
+    }
+
+    // -------------------------------------------------------------------------
+    // Render: Gentle Eye Comfort Check-In View
+    // -------------------------------------------------------------------------
+    function renderCheckin() {
+      const container = document.getElementById('viewContainer');
+      const info = state.pendingCheckin || { storyTitle: 'Story', cardsRead: 1, status: 'Finished episode' };
+      const isBreak = info.status === 'Rested eyes early';
+
+      container.innerHTML = `
+        <section class="max-w-lg mx-auto rounded-3xl bg-[var(--card)] border border-[var(--border)] p-6 sm:p-8 text-center space-y-6">
+          <div class="space-y-2">
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-[var(--background)] border border-[var(--border)] text-[var(--primary)]">
+              ${isBreak ? 'Smart pause! Spot saved' : 'Episode finished!'}
+            </span>
+            <h1 class="text-xl sm:text-2xl font-semibold text-[var(--foreground)]">
+              ${isBreak ? 'Stopping before your eyes hurt is a win.' : `Nice work on ${escapeHtml(info.storyTitle)}.`}
+            </h1>
+            <p class="text-sm text-[var(--muted-foreground)]">
+              One quick tap: how did your eyes feel while reading?
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <button data-comfort="good" class="tap-target rounded-2xl p-4 border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] calm-transition space-y-1">
+              <span class="block text-sm font-semibold text-[var(--foreground)]">Felt good</span>
+              <span class="block text-xs text-[var(--muted-foreground)]">Calm &amp; easy</span>
+            </button>
+            <button data-comfort="tired" class="tap-target rounded-2xl p-4 border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] calm-transition space-y-1">
+              <span class="block text-sm font-semibold text-[var(--foreground)]">A little tired</span>
+              <span class="block text-xs text-[var(--muted-foreground)]">Ready for a break</span>
+            </button>
+            <button data-comfort="strain" class="tap-target rounded-2xl p-4 border border-[var(--border)] bg-[var(--background)] hover:border-[var(--primary)] calm-transition space-y-1">
+              <span class="block text-sm font-semibold text-[var(--foreground)]">Swimming / ache</span>
+              <span class="block text-xs text-[var(--muted-foreground)]">Save in log</span>
+            </button>
+          </div>
+
+          <button id="skipCheckinBtn" class="tap-target text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] underline underline-offset-4">
+            Skip and go back to stories
+          </button>
+        </section>
+      `;
+
+      document.querySelectorAll('[data-comfort]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const newEntry = {
+            id: 'log-' + Date.now(),
+            date: `Today, ${formatNow()}`,
+            storyId: info.storyId || 'story',
+            storyTitle: info.storyTitle,
+            cardsRead: info.cardsRead,
+            outcome: info.status,
+            comfort: btn.dataset.comfort,
+            presetLabel: getPresetSummary()
+          };
+          state.logs.unshift(newEntry);
+          state.logs = state.logs.slice(0, 25);
+          state.pendingCheckin = null;
+          state.activeSession = null;
+          saveState();
+          if (cloudUser && window.SteadyReadCloud?.ready) {
+            window.SteadyReadCloud.addLog(cloudUser.uid, newEntry).then((docId) => {
+              if (docId) newEntry.id = docId;
+            }).catch(() => {
+              showToast('Log saved locally; cloud sync failed.');
+            });
+          }
+          state.view = 'library';
+          showToast('Saved to Settings &amp; Log. Go rest your eyes!');
+          render();
+        });
+      });
+
+      document.getElementById('skipCheckinBtn').addEventListener('click', () => {
+        state.pendingCheckin = null;
+        state.activeSession = null;
+        state.view = 'library';
+        render();
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // Render: Settings &amp; Log (Presets, Live Preview, Comfort Log, Therapist Notes)
+    // -------------------------------------------------------------------------
+    function renderParent() {
+      const container = document.getElementById('viewContainer');
+      const tint = TINT_THEMES[state.prefs.tint] || TINT_THEMES.cream;
+      const font = FONT_OPTIONS[state.prefs.font] || FONT_OPTIONS.rounded;
+
+      const goodCount = state.logs.filter(l => l.comfort === 'good').length;
+      const tiredCount = state.logs.filter(l => l.comfort === 'tired').length;
+      const strainCount = state.logs.filter(l => l.comfort === 'strain').length;
+
+      const comfortLabel = {
+        good: 'Felt good',
+        tired: 'A little tired',
+        strain: 'Swimming / ache'
+      };
+
+      container.innerHTML = `
+        <section class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-semibold text-[var(--foreground)]">Settings &amp; Log</h1>
+            <p class="text-sm text-[var(--muted-foreground)]">Dial in comfort presets once, and glance at eye-comfort check-ins over time.</p>
+          </div>
+          <button id="parentBackBtn" class="tap-target self-start sm:self-auto px-4 py-2 rounded-xl text-sm font-semibold bg-[var(--primary)] text-[var(--primary-foreground)]">
+            Back to Stories
+          </button>
+        </section>
+
+        <!-- Visual Comfort Preset Tuner + Live Preview -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 space-y-4">
+            <h2 class="text-sm font-semibold text-[var(--foreground)]">Visual Comfort Preset</h2>
+
+            <!-- Paper Tint -->
+            <div class="space-y-2">
+              <label class="block text-xs font-medium text-[var(--muted-foreground)]">Low-glare paper tint</label>
+              <div class="flex flex-wrap gap-2">
+                ${Object.values(TINT_THEMES).map(t => `
+                  <button
+                    data-tint="${t.id}"
+                    class="tap-target inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition ${state.prefs.tint === t.id ? 'border-[var(--primary)] bg-[var(--background)] text-[var(--foreground)]' : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]'}"
+                  >
+                    <span class="w-3.5 h-3.5 rounded-full border border-black/20" style="background:${t.swatch}"></span>
+                    ${escapeHtml(t.label)}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Font Style -->
+            <div class="space-y-2">
+              <label class="block text-xs font-medium text-[var(--muted-foreground)]">Font style</label>
+              <div class="flex flex-wrap gap-2">
+                ${Object.values(FONT_OPTIONS).map(f => `
+                  <button
+                    data-font="${f.id}"
+                    class="tap-target px-3 py-1.5 rounded-xl text-xs font-medium border calm-transition ${state.prefs.font === f.id ? 'border-[var(--primary)] bg-[var(--background)] text-[var(--foreground)]' : 'border-[var(--border)] bg-[var(--background)] text-[var(--muted-foreground)]'}"
+                    style="font-family:${f.stack};"
+                  >
+                    ${escapeHtml(f.label)}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- Sliders -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
+                <span class="flex justify-between">
+                  <span>Text size</span>
+                  <span class="font-mono text-[var(--foreground)]">${state.prefs.fontSize}px</span>
+                </span>
+                <input id="optFontSize" type="range" min="18" max="28" step="1" value="${state.prefs.fontSize}" class="w-full" />
+              </label>
+
+              <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
+                <span class="flex justify-between">
+                  <span>Line spacing</span>
+                  <span class="font-mono text-[var(--foreground)]">${state.prefs.lineHeight.toFixed(1)}×</span>
+                </span>
+                <input id="optLineHeight" type="range" min="1.5" max="2.5" step="0.1" value="${state.prefs.lineHeight}" class="w-full" />
+              </label>
+
+              <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
+                <span class="flex justify-between">
+                  <span>Letter spacing</span>
+                  <span class="font-mono text-[var(--foreground)]">${state.prefs.letterSpacing.toFixed(2)}em</span>
+                </span>
+                <input id="optLetterSpacing" type="range" min="0" max="0.1" step="0.01" value="${state.prefs.letterSpacing}" class="w-full" />
+              </label>
+
+              <label class="space-y-1.5 block text-xs text-[var(--muted-foreground)]">
+                <span class="flex justify-between">
+                  <span>Line width</span>
+                  <span class="font-mono text-[var(--foreground)]">${state.prefs.maxWidthCh} ch</span>
+                </span>
+                <input id="optMaxWidth" type="range" min="36" max="70" step="2" value="${state.prefs.maxWidthCh}" class="w-full" />
+              </label>
+            </div>
+
+            <!-- Toggles -->
+            <div class="pt-2 border-t border-[var(--border)] flex flex-wrap gap-3">
+              <label class="inline-flex items-center gap-2 text-sm text-[var(--foreground)] cursor-pointer tap-target">
+                <input id="optBuddyRead" type="checkbox" ${state.prefs.buddyRead ? 'checked' : ''} class="w-4 h-4 accent-[var(--primary)]" />
+                <span>Buddy Read turns (reader &amp; buddy)</span>
+              </label>
+              <label class="inline-flex items-center gap-2 text-sm text-[var(--foreground)] cursor-pointer tap-target">
+                <input id="optRulerOn" type="checkbox" ${state.prefs.rulerOn ? 'checked' : ''} class="w-4 h-4 accent-[var(--primary)]" />
+                <span>Focus Ruler on by default</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Live Preview Card -->
+          <div class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 flex flex-col justify-between gap-4">
+            <div class="space-y-1">
+              <h2 class="text-sm font-semibold text-[var(--foreground)]">Live Preview</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">Changes save automatically for the next story card.</p>
+            </div>
+
+            <div class="rounded-2xl p-5 border calm-transition flex-1 flex items-center" style="background:${tint.bg}; border-color:${tint.border};">
+              <p
+                class="reading-card-text mx-auto"
+                style="
+                  font-family:${font.stack};
+                  font-size:${state.prefs.fontSize}px;
+                  line-height:${state.prefs.lineHeight};
+                  letter-spacing:${state.prefs.letterSpacing}em;
+                  max-width:${state.prefs.maxWidthCh}ch;
+                  color:${tint.ink};
+                "
+              >
+                <span class="sentence-span is-focused" style="${state.prefs.rulerOn ? `background:${tint.focusBg};` : ''}">Short, short, long.</span>
+                <span class="sentence-span" style="${state.prefs.rulerOn ? 'opacity:0.32;' : ''}">The greenhouse light blinked again from behind the neighbor’s fence.</span>
+              </p>
+            </div>
+
+            <p class="text-xs text-[var(--muted-foreground)]">
+              Active preset: <span class="font-medium text-[var(--foreground)]">${escapeHtml(getPresetSummary())}</span>
+            </p>
+          </div>
+        </section>
+
+        <!-- Eye Comfort Check-In Log -->
+        <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="space-y-0.5">
+              <h2 class="text-sm font-semibold text-[var(--foreground)]">Session &amp; Eye-Comfort Log</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">Helpful to bring to visual therapy check-ins to spot which tints and lengths feel easiest.</p>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+              <span class="px-2.5 py-1 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">Good: ${goodCount}</span>
+              <span class="px-2.5 py-1 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">Tired: ${tiredCount}</span>
+              <span class="px-2.5 py-1 rounded-full bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)]">Strain: ${strainCount}</span>
+            </div>
+          </div>
+
+          ${state.logs.length === 0 ? `
+            <p class="text-sm text-[var(--muted-foreground)] py-3">No sessions logged yet. Finish an episode or tap “Rest my eyes” to record one.</p>
+          ` : `
+            <div class="divide-y divide-[var(--border)] border-t border-[var(--border)]">
+              ${state.logs.map(entry => `
+                <div class="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-sm">
+                  <div class="min-w-0">
+                    <p class="font-medium text-[var(--foreground)]">${escapeHtml(entry.storyTitle)} <span class="text-xs font-normal text-[var(--muted-foreground)]">· ${entry.cardsRead} cards · ${escapeHtml(entry.outcome)}</span></p>
+                    <p class="text-xs text-[var(--muted-foreground)]">${escapeHtml(entry.date)} · ${escapeHtml(entry.presetLabel)}</p>
+                  </div>
+                  <span class="self-start sm:self-auto px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] shrink-0">
+                    ${escapeHtml(comfortLabel[entry.comfort] || entry.comfort)}
+                  </span>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </section>
+
+        <!-- Read-Aloud Voice Controls (Both Options: Parent Recording + Studio Narration) -->
+        <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 space-y-5">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div class="space-y-0.5">
+              <h2 class="text-sm font-semibold text-[var(--foreground)]">Story Voice &amp; Narration</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">Choose between your own recorded voice, custom studio audio clips, or the tuned device narrator.</p>
+            </div>
+            <button id="testVoiceBtn" class="tap-target px-3.5 py-2 rounded-xl text-xs font-semibold bg-[var(--primary)] text-[var(--primary-foreground)] shrink-0">
+              Preview fallback
+            </button>
+          </div>
+
+          <!-- Voice Priority Mode -->
+          <div class="space-y-2">
+            <p class="text-xs font-medium text-[var(--muted-foreground)]">Which voice plays on story cards?</p>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              ${Object.values(VOICE_SOURCES).map(src => `
+                <button
+                  data-voice-source="${src.id}"
+                  class="tap-target text-left rounded-xl p-3 border calm-transition ${state.prefs.voiceSource === src.id ? 'border-[var(--primary)] bg-[var(--background)]' : 'border-[var(--border)] bg-[var(--background)] opacity-80'}"
+                >
+                  <span class="block text-xs font-semibold text-[var(--foreground)]">${escapeHtml(src.label)}</span>
+                  <span class="block text-xs text-[var(--muted-foreground)] leading-snug mt-0.5">${escapeHtml(src.desc)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Option 1: Parent Recording & Studio Clip Studio -->
+          ${(() => {
+            const studioStory = STORIES.find(s => s.id === studioState.storyId) || STORIES[0];
+            const nodeIds = Object.keys(studioStory.nodes);
+            if (!studioStory.nodes[studioState.nodeId]) studioState.nodeId = studioStory.startNode;
+            const studioNode = studioStory.nodes[studioState.nodeId];
+            const clipKey = getClipKey(studioStory.id, studioState.nodeId);
+            const savedClip = audioClipIndex[clipKey];
+            const totalCards = getTotalCardCount();
+            const totalSaved = Object.keys(audioClipIndex).length;
+            return `
+              <div class="rounded-2xl p-4 bg-[var(--background)] border border-[var(--border)] space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 class="text-xs font-semibold uppercase tracking-wide text-[var(--primary)]">Narration Studio · Record or Upload</h3>
+                    <p class="text-xs text-[var(--muted-foreground)] mt-0.5">Saved clips live right in this browser (no account needed) and play automatically in the reader.</p>
+                  </div>
+                  <span class="px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)]">
+                    ${totalSaved} of ${totalCards} cards have audio
+                  </span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label class="block space-y-1 text-xs text-[var(--muted-foreground)]">
+                    <span>Story</span>
+                    <select id="studioStorySelect" class="w-full rounded-xl px-3 py-2 text-sm bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]">
+                      ${STORIES.map(s => `
+                        <option value="${s.id}" ${s.id === studioStory.id ? 'selected' : ''}>${escapeHtml(s.title)} (${escapeHtml(s.genre)})</option>
+                      `).join('')}
+                    </select>
+                  </label>
+
+                  <label class="block space-y-1 text-xs text-[var(--muted-foreground)]">
+                    <span>Card</span>
+                    <select id="studioNodeSelect" class="w-full rounded-xl px-3 py-2 text-sm bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]">
+                      ${nodeIds.map((nid, idx) => {
+                        const hasClip = Boolean(audioClipIndex[getClipKey(studioStory.id, nid)]);
+                        return `<option value="${nid}" ${nid === studioState.nodeId ? 'selected' : ''}>Card ${idx + 1} (${nid})${hasClip ? ' · ✓ Audio saved' : ''}</option>`;
+                      }).join('')}
+                    </select>
+                  </label>
+                </div>
+
+                <!-- Card Script -->
+                <div class="rounded-xl p-3 bg-[var(--card)] border border-[var(--border)] space-y-1">
+                  <div class="flex items-center justify-between gap-2 text-xs">
+                    <span class="font-medium text-[var(--muted-foreground)]">Script to read aloud</span>
+                    ${savedClip ? `
+                      <span class="px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--background)] border border-[var(--primary)] text-[var(--primary)]">
+                        ${savedClip.kind === 'studio' ? 'Studio clip' : 'Custom recording'} saved
+                      </span>
+                    ` : `
+                      <span class="text-xs text-[var(--muted-foreground)]">No custom audio yet</span>
+                    `}
+                  </div>
+                  <p class="text-sm text-[var(--foreground)] leading-relaxed">${escapeHtml(studioNode.sentences.join(' '))}</p>
+                </div>
+
+                <!-- Record / Upload / Play / Delete Controls -->
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    id="studioRecordBtn"
+                    class="tap-target inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border calm-transition ${studioState.isRecording ? 'bg-red-600 text-white border-red-600' : 'bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent'}"
+                  >
+                    <span class="w-2.5 h-2.5 rounded-full ${studioState.isRecording ? 'bg-white' : 'bg-red-300'}"></span>
+                    ${studioState.isRecording ? `Stop recording (${studioState.recordingSec}s)` : 'Record my voice'}
+                  </button>
+
+                  <label class="tap-target inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] cursor-pointer">
+                    <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                    Upload studio audio (.mp3/.m4a/.wav)
+                    <input id="studioUploadInput" type="file" accept="audio/*" class="hidden" />
+                  </label>
+
+                  ${savedClip ? `
+                    <button id="studioPlayBtn" class="tap-target px-3.5 py-2 rounded-xl text-xs font-medium bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)]">
+                      Play saved clip
+                    </button>
+                    <button id="studioDeleteBtn" class="tap-target px-3 py-2 rounded-xl text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] underline underline-offset-4">
+                      Delete
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+            `;
+          })()}
+
+          <!-- Option 2: Studio Character Target + Fallback Pacing -->
+          <div class="space-y-3 pt-1 border-t border-[var(--border)]">
+            <div class="space-y-1.5">
+              <p class="text-xs font-medium text-[var(--muted-foreground)]">Studio narrator character (for generated neural narration)</p>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                ${Object.values(STUDIO_PERSONAS).map(p => `
+                  <button
+                    data-studio-persona="${p.id}"
+                    class="tap-target text-left rounded-xl p-3 border calm-transition ${state.prefs.studioPersona === p.id ? 'border-[var(--primary)] bg-[var(--background)]' : 'border-[var(--border)] bg-[var(--background)] opacity-80'}"
+                  >
+                    <span class="block text-xs font-semibold text-[var(--foreground)]">${escapeHtml(p.label)}</span>
+                    <span class="block text-xs text-[var(--muted-foreground)] leading-snug mt-0.5">${escapeHtml(p.desc)}</span>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              ${Object.values(VOICE_STYLES).map(vs => `
+                <button
+                  data-voice-style="${vs.id}"
+                  class="tap-target text-left rounded-xl p-3 border calm-transition ${state.prefs.voiceStyle === vs.id ? 'border-[var(--primary)] bg-[var(--background)]' : 'border-[var(--border)] bg-[var(--background)] opacity-80'}"
+                >
+                  <span class="block text-xs font-semibold text-[var(--foreground)]">${escapeHtml(vs.label)}</span>
+                  <span class="block text-xs text-[var(--muted-foreground)] leading-snug mt-0.5">${escapeHtml(vs.desc)}</span>
+                </button>
+              `).join('')}
+            </div>
+
+            <div class="space-y-1.5">
+              <label for="optVoiceSelect" class="block text-xs font-medium text-[var(--muted-foreground)]">Fallback device voice (natural voices ranked first)</label>
+              <select id="optVoiceSelect" class="w-full rounded-xl px-3 py-2.5 text-sm bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]">
+                <option value="">Auto-pick best natural voice (${escapeHtml(pickBestVoice()?.name || 'Device default')})</option>
+                ${getRankedEnglishVoices().map(v => `
+                  <option value="${escapeHtml(v.voiceURI)}" ${state.prefs.voiceURI === v.voiceURI ? 'selected' : ''}>
+                    ${escapeHtml(v.name)} (${escapeHtml(v.lang)})
+                  </option>
+                `).join('')}
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- Visual Therapist Notes -->
+        <section class="rounded-2xl bg-[var(--card)] border border-[var(--border)] p-4 sm:p-5 space-y-2.5">
+          <label for="therapistNotes" class="block text-sm font-semibold text-[var(--foreground)]">Visual therapy reminders (saved locally)</label>
+          <textarea
+            id="therapistNotes"
+            rows="3"
+            placeholder="Jot down tips from your optometrist or visual therapist..."
+            class="w-full rounded-xl p-3 text-sm bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:border-[var(--primary)]"
+          >${escapeHtml(state.therapistNotes)}</textarea>
+          <div class="flex items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+            <span>Note: SteadyRead is a calm reading aid, not a medical or therapy tool.</span>
+            <button id="clearLogsBtn" class="underline hover:text-[var(--foreground)]">Clear log</button>
+          </div>
+        </section>
+      `;
+
+      document.getElementById('parentBackBtn').addEventListener('click', () => {
+        stopRecordingIfActive();
+        stopSpeech();
+        state.view = 'library';
+        render();
+      });
+
+      document.querySelectorAll('[data-voice-source]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.prefs.voiceSource = btn.dataset.voiceSource;
+          saveState();
+          render();
+        });
+      });
+
+      document.querySelectorAll('[data-studio-persona]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.prefs.studioPersona = btn.dataset.studioPersona;
+          saveState();
+          render();
+        });
+      });
+
+      document.querySelectorAll('[data-voice-style]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.prefs.voiceStyle = btn.dataset.voiceStyle;
+          saveState();
+          render();
+        });
+      });
+
+      document.getElementById('studioStorySelect')?.addEventListener('change', (e) => {
+        stopRecordingIfActive();
+        studioState.storyId = e.target.value;
+        const st = STORIES.find(s => s.id === studioState.storyId) || STORIES[0];
+        studioState.nodeId = st.startNode;
+        render();
+      });
+
+      document.getElementById('studioNodeSelect')?.addEventListener('change', (e) => {
+        stopRecordingIfActive();
+        studioState.nodeId = e.target.value;
+        render();
+      });
+
+      document.getElementById('studioRecordBtn')?.addEventListener('click', async () => {
+        if (studioState.isRecording) {
+          stopRecordingIfActive();
+          return;
+        }
+        if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+          showToast('Mic recording isn’t available in this preview — try Upload audio file instead.');
+          return;
+        }
+        try {
+          stopSpeech();
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const recorder = new MediaRecorder(stream);
+          studioState.chunks = [];
+          studioState.mediaStream = stream;
+          studioState.mediaRecorder = recorder;
+          studioState.isRecording = true;
+          studioState.recordingSec = 0;
+
+          const targetKey = getClipKey(studioState.storyId, studioState.nodeId);
+
+          recorder.ondataavailable = (ev) => {
+            if (ev.data && ev.data.size > 0) studioState.chunks.push(ev.data);
+          };
+
+          recorder.onstop = async () => {
+            const blob = new Blob(studioState.chunks, { type: recorder.mimeType || 'audio/webm' });
+            if (blob.size > 0) {
+              try {
+                await saveAudioClip(targetKey, blob, 'parent', 'Custom recording');
+                showToast('Saved your voice for this card!');
+              } catch {
+                showToast('Could not save recording in this browser.');
+              }
+            }
+            if (studioState.mediaStream) {
+              studioState.mediaStream.getTracks().forEach(t => t.stop());
+              studioState.mediaStream = null;
+            }
+            studioState.isRecording = false;
+            if (studioState.timerId) {
+              clearInterval(studioState.timerId);
+              studioState.timerId = null;
+            }
+            render();
+          };
+
+          recorder.start();
+          studioState.timerId = setInterval(() => {
+            studioState.recordingSec += 1;
+            const liveBtn = document.getElementById('studioRecordBtn');
+            if (liveBtn && studioState.isRecording) {
+              liveBtn.lastChild.textContent = ` Stop recording (${studioState.recordingSec}s)`;
+            }
+          }, 1000);
+          render();
+        } catch {
+          showToast('Microphone permission was blocked. You can still upload an audio clip.');
+          stopRecordingIfActive();
+          render();
+        }
+      });
+
+      document.getElementById('studioUploadInput')?.addEventListener('change', async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const targetKey = getClipKey(studioState.storyId, studioState.nodeId);
+        try {
+          await saveAudioClip(targetKey, file, 'studio', file.name || 'Studio narration');
+          showToast('Studio audio attached to this card!');
+          render();
+        } catch {
+          showToast('Could not save uploaded audio file.');
+        }
+      });
+
+      document.getElementById('studioPlayBtn')?.addEventListener('click', async () => {
+        const key = getClipKey(studioState.storyId, studioState.nodeId);
+        const ok = await playStoredClip(key);
+        if (!ok) showToast('Could not play that saved clip.');
+      });
+
+      document.getElementById('studioDeleteBtn')?.addEventListener('click', async () => {
+        stopSpeech();
+        const key = getClipKey(studioState.storyId, studioState.nodeId);
+        await deleteAudioClip(key);
+        showToast('Removed audio clip for this card.');
+        render();
+      });
+
+      document.getElementById('optVoiceSelect').addEventListener('change', (e) => {
+        state.prefs.voiceURI = e.target.value;
+        saveState();
+      });
+
+      document.getElementById('testVoiceBtn').addEventListener('click', () => {
+        speakCardSentences([
+          'Four seconds left on the scoreboard.',
+          'You take a calm breath, spot your teammate wide open, and make the winning pass.'
+        ]);
+      });
+
+      document.querySelectorAll('[data-tint]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.prefs.tint = btn.dataset.tint;
+          saveState();
+          render();
+        });
+      });
+
+      document.querySelectorAll('[data-font]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.prefs.font = btn.dataset.font;
+          saveState();
+          render();
+        });
+      });
+
+      document.getElementById('optFontSize').addEventListener('input', (e) => {
+        state.prefs.fontSize = Number(e.target.value);
+        saveState();
+        render();
+      });
+
+      document.getElementById('optLineHeight').addEventListener('input', (e) => {
+        state.prefs.lineHeight = Number(e.target.value);
+        saveState();
+        render();
+      });
+
+      document.getElementById('optLetterSpacing').addEventListener('input', (e) => {
+        state.prefs.letterSpacing = Number(e.target.value);
+        saveState();
+        render();
+      });
+
+      document.getElementById('optMaxWidth').addEventListener('input', (e) => {
+        state.prefs.maxWidthCh = Number(e.target.value);
+        saveState();
+        render();
+      });
+
+      document.getElementById('optBuddyRead').addEventListener('change', (e) => {
+        state.prefs.buddyRead = e.target.checked;
+        saveState();
+        render();
+      });
+
+      document.getElementById('optRulerOn').addEventListener('change', (e) => {
+        state.prefs.rulerOn = e.target.checked;
+        saveState();
+        render();
+      });
+
+      document.getElementById('therapistNotes').addEventListener('input', (e) => {
+        state.therapistNotes = e.target.value;
+        saveState();
+      });
+
+      document.getElementById('clearLogsBtn').addEventListener('click', () => {
+        const idsToDelete = state.logs.map(l => l.id).filter(id => id && !String(id).startsWith('log-'));
+        state.logs = [];
+        saveState();
+        if (cloudUser && window.SteadyReadCloud?.ready && idsToDelete.length > 0) {
+          window.SteadyReadCloud.clearLogs(cloudUser.uid, idsToDelete).catch(() => {});
+        }
+        showToast('Session log cleared.');
+        render();
+      });
+    }
+
+    // -------------------------------------------------------------------------
+    // Main Render Dispatcher & Global Nav
+    // -------------------------------------------------------------------------
+    function render() {
+      updateNavStyles();
+      if (state.view === 'reader') {
+        renderReader();
+      } else if (state.view === 'checkin') {
+        renderCheckin();
+      } else if (state.view === 'parent') {
+        renderParent();
+      } else {
+        renderLibrary();
+      }
+    }
+
+    document.getElementById('brandBtn').addEventListener('click', () => {
+      stopSpeech();
+      state.view = 'library';
+      render();
+    });
+
+    document.getElementById('navLibrary').addEventListener('click', () => {
+      stopRecordingIfActive();
+      stopSpeech();
+      state.view = 'library';
+      render();
+    });
+
+    document.getElementById('navParent').addEventListener('click', () => {
+      stopRecordingIfActive();
+      stopSpeech();
+      state.view = 'parent';
+      render();
+    });
+
+    // Keyboard navigation in Reader view
+    window.addEventListener('keydown', (e) => {
+      if (state.view !== 'reader' || !state.activeSession) return;
+      const story = STORIES.find(s => s.id === state.activeSession.storyId);
+      const node = story?.nodes[state.activeSession.nodeId];
+      if (!node) return;
+
+      if (e.key === 'ArrowRight' && node.next) {
+        document.getElementById('nextCardBtn')?.click();
+      } else if (e.key === 'ArrowLeft' && state.activeSession.history.length > 0) {
+        document.getElementById('prevCardBtn')?.click();
+      } else if (e.key === 'ArrowDown' && state.prefs.rulerOn) {
+        e.preventDefault();
+        state.activeSession.focusedIdx = Math.min(node.sentences.length - 1, state.activeSession.focusedIdx + 1);
+        render();
+      } else if (e.key === 'ArrowUp' && state.prefs.rulerOn) {
+        e.preventDefault();
+        state.activeSession.focusedIdx = Math.max(0, state.activeSession.focusedIdx - 1);
+        render();
+      }
+    });
+
+    document.getElementById('authBtn').addEventListener('click', async () => {
+      if (!window.SteadyReadCloud) {
+        showToast('Cloud sign-in is still loading — try again in a second.');
+        return;
+      }
+      if (cloudUser) {
+        try {
+          await window.SteadyReadCloud.signOut();
+          showToast('Signed out.');
+        } catch {
+          showToast('Could not sign out.');
+        }
+        return;
+      }
+      if (window.self !== window.top) {
+        showOpenInBrowserNotice('Sign-in popups can be blocked inside embedded previews.');
+      }
+      try {
+        await window.SteadyReadCloud.signIn();
+      } catch (err) {
+        const code = err?.code || '';
+        if (code === 'auth/popup-blocked' || code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request' || code === 'auth/unauthorized-domain') {
+          showOpenInBrowserNotice('Sign-in popup was blocked or closed. Open this page in a browser tab to sign in.');
+        } else {
+          showToast('Sign-in failed — you can keep using SteadyRead locally.');
+        }
+      }
+    });
+
+    render();
+    refreshAudioClipIndex().then(() => {
+      if (state.view === 'parent' || state.view === 'reader') render();
+    });
+
+    const initCloudWhenReady = () => {
+      if (!window.SteadyReadCloud) {
+        setTimeout(initCloudWhenReady, 150);
+        return;
+      }
+      window.SteadyReadCloud.init(async (user) => {
+        cloudUser = user;
+        updateAuthUI();
+        if (!user) return;
+        try {
+          const data = await window.SteadyReadCloud.loadUserData(user.uid);
+          if (data?.profile) {
+            if (data.profile.prefs) state.prefs = { ...defaultState.prefs, ...data.profile.prefs };
+            if ('bookmark' in data.profile) state.bookmark = data.profile.bookmark || null;
+            if (data.profile.badges) state.badges = { ...defaultState.badges, ...data.profile.badges };
+            if (typeof data.profile.therapistNotes === 'string') state.therapistNotes = data.profile.therapistNotes;
+          } else {
+            await window.SteadyReadCloud.saveProfile(user.uid, {
+              displayName: user.displayName || '',
+              prefs: state.prefs,
+              bookmark: state.bookmark,
+              badges: state.badges,
+              therapistNotes: state.therapistNotes
+            });
+          }
+          if (Array.isArray(data?.logs)) {
+            state.logs = data.logs;
+          }
+          showToast('Synced with your account!');
+          render();
+        } catch {
+          showToast('Signed in, but could not load cloud data.');
+        }
+      });
+    };
+    initCloudWhenReady();
+  </script>
+</body>
+</html>

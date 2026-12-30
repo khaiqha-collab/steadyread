@@ -1,0 +1,108 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Per-user SteadyRead preferences, bookmark, badges, and notes stored under the authenticated owner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the account owner.",
+          "maxLength": 128
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional display name for the signed-in account.",
+          "maxLength": 100
+        },
+        "prefs": {
+          "type": "object",
+          "description": "Saved visual comfort and voice settings."
+        },
+        "bookmark": {
+          "type": "object",
+          "description": "Saved reading spot bookmark, or null."
+        },
+        "badges": {
+          "type": "object",
+          "description": "Unlocked explorer badges."
+        },
+        "therapistNotes": {
+          "type": "string",
+          "description": "Optional private reminders or visual therapy notes.",
+          "maxLength": 4000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update timestamp."
+        }
+      },
+      "required": ["uid", "prefs", "badges", "therapistNotes", "updatedAt"]
+    },
+    "ReadingLog": {
+      "title": "Reading Session Log",
+      "description": "A single reading session entry with eye-comfort check-in status.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the log owner.",
+          "maxLength": 128
+        },
+        "storyId": {
+          "type": "string",
+          "description": "Story identifier.",
+          "maxLength": 80
+        },
+        "storyTitle": {
+          "type": "string",
+          "description": "Story title at the time of reading.",
+          "maxLength": 120
+        },
+        "cardsRead": {
+          "type": "integer",
+          "description": "Number of cards read during the session.",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "outcome": {
+          "type": "string",
+          "description": "Whether the reader finished or rested eyes early.",
+          "maxLength": 60
+        },
+        "comfort": {
+          "type": "string",
+          "description": "Eye comfort check-in value: good, tired, or strain.",
+          "enum": ["good", "tired", "strain"]
+        },
+        "presetLabel": {
+          "type": "string",
+          "description": "Summary of visual comfort settings used.",
+          "maxLength": 160
+        },
+        "dateLabel": {
+          "type": "string",
+          "description": "Human-readable session date label.",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server or client creation timestamp."
+        }
+      },
+      "required": ["ownerId", "storyId", "storyTitle", "cardsRead", "outcome", "comfort", "presetLabel", "dateLabel", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Private per-user preferences, bookmark, badges, and notes."
+    },
+    "/users/{userId}/logs/{logId}": {
+      "schema": "ReadingLog",
+      "description": "Private per-user eye-comfort reading session logs."
+    }
+  }
+}

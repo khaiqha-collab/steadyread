@@ -1,0 +1,10 @@
+{
+  "name": "SteadyRead — Calm Story Reader",
+  "short_name": "SteadyRead",
+  "description": "A calm, visual-comfort-friendly interactive reading web app with custom story voices and multi-user cloud sync.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#FBF7EF",
+  "theme_color": "#4D8076",
+  "icons": []
+}
