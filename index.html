@@ -1083,15 +1083,14 @@
       const scale = (totalDuration && dur > 0) ? (totalDuration / dur) : 1;
       const t = currentTime;
 
+      const hasExactWords = timingEntry
+        && Array.isArray(timingEntry.words)
+        && timingEntry.words.length === sentences.length;
+
       let activeIdx = 0;
       for (let i = 0; i < starts.length; i++) {
         if (t >= starts[i] * scale) activeIdx = i;
       }
-
-      const segStart = starts[activeIdx] * scale;
-      const segEnd = (activeIdx + 1 < starts.length) ? starts[activeIdx + 1] * scale : (totalDuration || dur);
-      const segDur = Math.max(0.25, segEnd - segStart);
-      const segFrac = Math.max(0, Math.min(0.999, (t - segStart) / segDur));
 
       const tintNow = TINT_THEMES[state.prefs.tint] || TINT_THEMES.cream;
       if (session) session.focusedIdx = activeIdx;
@@ -1107,13 +1106,43 @@
         }
       });
 
-      // Smoothly move word highlight inside the active sentence by character length weight
       clearSpokenHighlights();
       if (state.localPrefs?.highlightMode === 'sentence') return;
       const activeSentenceEl = document.querySelector(`[data-sentence-idx="${activeIdx}"]`);
       if (!activeSentenceEl) return;
       const wordEls = activeSentenceEl.querySelectorAll('.word-chip');
       if (!wordEls.length) return;
+
+      if (hasExactWords && Array.isArray(timingEntry.words[activeIdx]) && timingEntry.words[activeIdx].length === wordEls.length) {
+        const sentTimings = timingEntry.words[activeIdx];
+        let activeWordIdx = -1;
+        for (let i = 0; i < sentTimings.length; i++) {
+          const ws = sentTimings[i][0] * scale;
+          const we = sentTimings[i][1] * scale;
+          if (t >= ws && t <= we) {
+            activeWordIdx = i;
+            break;
+          }
+          // Brief grace window (<0.18s) between consecutive words prevents flicker
+          if (t > we && i + 1 < sentTimings.length) {
+            const nextWs = sentTimings[i + 1][0] * scale;
+            if (t < nextWs && (nextWs - we) < 0.18) {
+              activeWordIdx = i;
+              break;
+            }
+          }
+        }
+        if (activeWordIdx >= 0 && wordEls[activeWordIdx]) {
+          wordEls[activeWordIdx].classList.add('is-spoken-word');
+        }
+        return;
+      }
+
+      // Fallback for custom recordings without word timestamps
+      const segStart = starts[activeIdx] * scale;
+      const segEnd = (activeIdx + 1 < starts.length) ? starts[activeIdx + 1] * scale : (totalDuration || dur);
+      const segDur = Math.max(0.25, segEnd - segStart);
+      const segFrac = Math.max(0, Math.min(0.999, (t - segStart) / segDur));
 
       const wordWeights = Array.from(wordEls).map(w => Math.max(2, (w.textContent || '').trim().length));
       const totalWordWeight = wordWeights.reduce((a, b) => a + b, 0);
